@@ -1,8 +1,9 @@
 import { websocket } from './config.js';
-import { catalog,categories,avatars,colors,items } from './catalog.js';
-import { esc,btn,home,catalogMarkup,profileForm,settingsForm,personalSettings,statusText } from './layout.js';
+import { catalog,avatars,colors,items } from './catalog.js';
+import { esc,btn,home,catalogMarkup,profileForm,settingsForm,personalSettings,statusText,gameGuide } from './layout.js';
 import { roomHeader,roster,chat,renderBoardRanking,itemsPanel,roundView,finalView } from './game-view.js';
-import { audioPrefs,unlockAudio,sound } from './audio.js';
+import { guideFor } from './guides.js';
+import { audioPrefs,unlockAudio,setSoundScene,sound } from './audio.js';
 
 const main=document.querySelector('#main');
 const dialog=document.querySelector('#dialog');
@@ -10,7 +11,7 @@ const toast=document.querySelector('#toast');
 const memory=new WeakMap();
 const notes=new Map();
 let profile=read(localStorage,'chaos-profile',{name:'',avatar:avatars[0],color:colors[0]});
-let prefs=read(localStorage,'chaos-prefs',{volume:55,mute:false,music:true,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,colorblind:false});
+let prefs={volume:55,mute:false,music:true,sfx:true,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,colorblind:false,...read(localStorage,'chaos-prefs',{})};
 let history=read(localStorage,'chaos-history',[]);
 let session=read(sessionStorage,'chaos-session',null);
 let room;
@@ -27,10 +28,16 @@ let offset=0;
 let minRtt=Infinity;
 let phaseKey='';
 let countdownKey='';
+let urgencyKey='';
 let floorDirection;
 let toastTimer;
 let matchForDownload;
 let modalProfile;
+let profileScope='room';
+let modalGuide;
+let guideAnswer;
+let pickFilter='all';
+let deferredEntry;
 let pingMarker=0;
 let joinPending=false;
 
@@ -86,19 +93,30 @@ function connect() {
       session={code:m.code,token:m.token,id:m.id};
       write(sessionStorage,'chaos-session',session);
       if (dialog.open) dialog.close();
-      setView('room',false);
+      setView('room');
       return;
     }
     if (m.type==='state') {
       if (!session) return;
       const next=m.room;
       const key=`${next.code}:${next.round}:${next.phase}:${next.game??''}:${next.screen?.stage??''}`;
-      if (phaseKey!==key) {
-        if (next.phase!==room?.phase) {
-          if (['roll','countdown'].includes(next.phase)) sound('count');
-          if (next.phase==='play') sound('go');
-          if (['result','final'].includes(next.phase)) sound(next.phase);
+      const changedPhase=next.phase!==room?.phase;
+      if (view==='room') {
+        if (changedPhase) {
+          const cue={lobby:'join',selection:'switch',roll:'roll',tutorial:'reveal',play:'go',result:'result',final:'final'}[next.phase];
+          if (cue) sound(cue);
+          if (next.result?.event) setTimeout(()=>sound('event'),380);
+          if (modalGuide?.live && dialog.open) dialog.close();
+          if (['tutorial','countdown','play','result','final'].includes(next.phase)&&document.activeElement?.name!=='message') window.scrollTo({top:0,behavior:'instant'});
         }
+        if (!changedPhase && next.screen?.feedback && (next.screen.feedback.id!==room.screen?.feedback?.id || next.screen.feedback.tone!==room.screen?.feedback?.tone)) sound(next.screen.feedback.tone);
+        if (next.screen?.signal && next.screen.signal!==room?.screen?.signal) sound(next.screen.signal==='go'?'reveal':'tap');
+        const latest=next.chat.at(-1);
+        if (room&&latest&&latest.key!==room.chat.at(-1)?.key) sound(latest.reaction?'reaction':'chat');
+      }
+      if (phaseKey!==key) {
+        if (changedPhase) { guideAnswer=undefined; pickFilter='all'; }
+        else if (next.phase==='play' && !['stars','clicks','reaction','territory','maze'].includes(next.game)) sound('switch');
         phaseKey=key;
         floorDirection=undefined;
         const answer=main.querySelector('[name="answer"]');
@@ -106,6 +124,7 @@ function connect() {
       }
       const enteringFinal=next.phase==='final'&&room?.final?.id!==next.final.id;
       room=next;
+      updateSoundScene();
       if (enteringFinal) {
         matchForDownload=room.final;
         if (room.final.ranking.some(p=>p.id===session.id) && !history.some(x=>x.id===room.final.id)) {
@@ -119,6 +138,7 @@ function connect() {
     if (m.type==='exit') { joinPending=false; exitSession(); notice(m.message); return; }
     if (m.type==='error') {
       joinPending=false;
+      sound('error');
       if (m.code==='SESSION_EXPIRED') exitSession();
       notice(m.message);
       notes.delete(m.request);
@@ -173,9 +193,14 @@ function patch(element,markup) {
   const caret=owned&&Number.isInteger(active.selectionStart)?[active.selectionStart,active.selectionEnd]:null;
   const drafts=Object.fromEntries([...element.querySelectorAll('input[name]')].filter(i=>['nickname','code','message','answer'].includes(i.name)).map(i=>[i.name,i.value]));
   const log=element.querySelector('.chat-log');
+  const hasOpenGroup=Boolean(element.querySelector('details[data-preserve-open][open]'));
   const scroll=log ? [log.scrollTop,log.scrollHeight-log.scrollTop-log.clientHeight<35] : null;
   const positions=new Map(prefs.reduced?[]:[...element.querySelectorAll('[data-rank-id]')].map(row=>[row.dataset.rankId,row.getBoundingClientRect().y]));
   element.innerHTML=markup;
+  if (hasOpenGroup) {
+    const group=element.querySelector('details[data-preserve-open]');
+    if (group) group.open=true;
+  }
   for (const input of element.querySelectorAll('input[name]')) if (Object.hasOwn(drafts,input.name)) input.value=drafts[input.name];
   if (key) {
     const next=[...element.querySelectorAll('input[name],button[data-key]')].find(node=>(node.dataset.key??node.name)===key);
@@ -199,7 +224,14 @@ function setView(next,scroll=true) {
     view=next;
     if (scroll) window.scrollTo({top:0,behavior:'instant'});
   }
+  updateSoundScene();
   render();
+}
+function updateSoundScene() {
+  if (view!=='room'||!room) return setSoundScene('home');
+  if (room.phase==='play') return setSoundScene(room.game==='timer'?'silent':catalog[room.game].category);
+  const scene={lobby:'lobby',selection:'pick',roll:'silent',tutorial:'tutorial',countdown:'silent',result:'result',final:'final'}[room.phase];
+  setSoundScene(scene??'home');
 }
 function render() {
   document.querySelectorAll('.nav-link').forEach(b=>{
@@ -218,7 +250,7 @@ function render() {
   }
   document.querySelector('#room-status').hidden=connection==='open';
   patch(document.querySelector('#room-header'),roomHeader(room,me));
-  patch(document.querySelector('#match-area'),roundView(room,me));
+  patch(document.querySelector('#match-area'),roundView(room,me,{guideAnswer,pickFilter}));
   patch(document.querySelector('#item-area'),itemsPanel(room,me));
   patch(document.querySelector('#roster-area'),roster(room,me.id));
   patch(document.querySelector('#score-area'),room.phase==='final'?'':renderBoardRanking(room));
@@ -245,7 +277,12 @@ function starting(type,details={}) {
   if (joinPending) return;
   const local=formProfile();
   if (!local.name || [...local.name].length>18) {
-    if (view!=='home' || dialog.open) { dialog.close(); setView('home'); }
+    if (view!=='home'||dialog.open) {
+      deferredEntry={type,details};
+      show('先取個暱稱',`<form data-form="entry-name"><label class="field-label" for="entry-name">玩家暱稱</label><input id="entry-name" name="nickname" maxlength="36" required value="${esc(local.name)}"><button class="button primary wide dialog-action">繼續練習</button></form>`);
+      dialog.querySelector('input').focus();
+      return;
+    }
     notice('請輸入 1～18 字的暱稱，再開始派對。');
     document.querySelector('#nickname')?.focus();
     return;
@@ -257,12 +294,20 @@ function starting(type,details={}) {
   }
   joinPending=send(type,{...local,...details});
 }
-function show(title,markup) {
+function show(title,markup,wide=false) {
+  modalGuide=undefined;
+  dialog.classList.toggle('wide-dialog',wide);
   dialog.innerHTML=`<div class="dialog-inner"><header><h2>${esc(title)}</h2><button class="icon-button" data-action="close" aria-label="關閉">×</button></header>${markup}</div>`;
   if (!dialog.open) dialog.showModal();
 }
+function showGameGuide(id,live=false,answer) {
+  const game=catalog[id];
+  show(`${game.icon} ${game.name}`,`${live?'<p class="guide-live-note">本輪仍在計時。</p>':''}${gameGuide(id,answer)}${live?'':btn('和 AI 練習','practice','primary dialog-action',`data-id="${id}"`)}`,true);
+  modalGuide={id,live};
+  if (answer!==undefined) dialog.querySelector(`[data-key="guide-${answer}"]`)?.focus({preventScroll:true});
+}
 function gameplayHelp() {
-  show('玩法說明',`<div class="guide"><ol><li>輸入暱稱，建立房間或使用六位代碼加入。</li><li>每位玩家點選「我準備好了」，由房主開始。單人模式會自動加入 AI。</li><li>依提示完成迷你遊戲。電腦可用數字鍵選答案，移動遊戲可用方向鍵或 WASD。手機可直接點畫面。</li><li>分數按名次換算。全體準備迎接回合倍率、道具和可能出現的混亂事件。</li><li>所有回合結束後看總排名，或下載結算圖片。</li></ol>${btn('瀏覽遊戲圖鑑','catalog','primary')}</div>`);
+  show('玩法說明',`<div class="guide"><ol><li>輸入暱稱，建立房間或使用六位代碼加入。</li><li>每位玩家點選「我準備好了」，由房主開始。單人模式會自動加入 AI。</li><li>每輪先看贏法、做一個示範，再按「看懂了，準備開始」。遊戲中可以再按「玩法」查看。</li><li>電腦可用數字鍵選答案，移動遊戲可用方向鍵或 WASD。手機可直接點畫面。</li><li>每輪按名次得分。最後比較累積總分，也可以下載結算圖片。</li></ol>${btn('瀏覽遊戲圖鑑','catalog','primary')}</div>`);
 }
 function applyPrefs() {
   document.documentElement.classList.toggle('reduced',prefs.reduced);
@@ -286,11 +331,17 @@ function updateClocks() {
       const key=phaseKey+':'+seconds;
       if (key!==countdownKey && seconds) sound('count');
       countdownKey=key;
+    } else if (node.dataset.clockKey?.startsWith('play-') && seconds>0 && seconds<=3) {
+      const key=phaseKey+':'+seconds;
+      if (urgencyKey!==key) sound('urgent');
+      urgencyKey=key;
     }
   }
 }
 function input(value) {
   if (room?.phase!=='play') return;
+  if (['maze','territory','clicks','stars'].includes(room.game)) sound('tap');
+  else if (!room.screen.feedback) sound('received');
   send('input',{round:room.round,stage:room.screen.stage,value});
 }
 function paintFloor() {
@@ -328,24 +379,24 @@ function download(final) {
   canvas.height=320+67*final.ranking.length+46*Math.ceil(final.awards.length/2);
   const c=canvas.getContext('2d');
   const bg=c.createLinearGradient(0,0,canvas.width,canvas.height);
-  bg.addColorStop(0,'#251749'); bg.addColorStop(1,'#100c20');
+  bg.addColorStop(0,'#eae1ff'); bg.addColorStop(1,'#d1f8e7');
   c.fillStyle=bg; c.fillRect(0,0,canvas.width,canvas.height);
-  c.fillStyle='#ddff78'; c.font='900 60px system-ui'; c.fillText('CHAOS PARTY',54,95);
-  c.fillStyle='#fff'; c.font='700 28px "Microsoft JhengHei", sans-serif'; c.fillText(`混亂派對 · 最終結算 · ${final.rounds} 輪`,56,148);
+  c.fillStyle='#5633d3'; c.font='900 60px system-ui'; c.fillText('CHAOS PARTY',54,95);
+  c.fillStyle='#201745'; c.font='700 28px "Microsoft JhengHei", sans-serif'; c.fillText(`混亂派對 · 最終結算 · ${final.rounds} 輪`,56,148);
   final.ranking.forEach((p,i)=>{
     const y=203+67*i;
-    c.fillStyle=i%2?'#2b2150':'#34275b'; c.fillRect(54,y-27,892,58);
+    c.fillStyle=i%2?'#f3efff':'#fff'; c.fillRect(54,y-27,892,58);
     c.fillStyle=p.color; c.fillRect(54,y-27,6,58);
-    c.fillStyle='#fff'; c.font='bold 25px "Microsoft JhengHei", sans-serif';
+    c.fillStyle='#201745'; c.font='bold 25px "Microsoft JhengHei", sans-serif';
     c.fillText(`${p.rank}     ${p.avatar}  ${p.name}`,76,y+10,670);
     c.textAlign='right'; c.fillText(`${p.score} 分`,918,y+10); c.textAlign='left';
   });
   const top=242+67*final.ranking.length;
-  c.fillStyle='#f995d8'; c.font='bold 23px "Microsoft JhengHei", sans-serif';
+  c.fillStyle='#5633d3'; c.font='bold 23px "Microsoft JhengHei", sans-serif';
   if (final.awards.length) c.fillText('派對稱號',55,top-20);
   final.awards.forEach((award,i)=>{
     const p=final.ranking.find(row=>row.id===award.id);
-    c.fillStyle='#eadffd'; c.font='21px "Microsoft JhengHei", sans-serif';
+    c.fillStyle='#473967'; c.font='21px "Microsoft JhengHei", sans-serif';
     c.fillText(`${award.title} · ${p.name}`,55+(i%2)*450,top+21+46*Math.floor(i/2),420);
   });
   canvas.toBlob(blob=>{
@@ -364,7 +415,7 @@ document.addEventListener('click',event=>{
   if (!button || button.disabled) return;
   unlockAudio();
   const {action,id,index,value,text,unavailable}=button.dataset;
-  if (!['answer','floor-cell','floor-direction'].includes(action)) sound('press');
+  if (!['answer','floor-cell','floor-direction','guide-try','advance','ready','sound'].includes(action)) sound('press');
   switch (action) {
     case 'home': case 'catalog': case 'history':
       if (dialog.open) dialog.close();
@@ -377,38 +428,50 @@ document.addEventListener('click',event=>{
     case 'settings': show('遊戲設定',personalSettings(prefs)); break;
     case 'fullscreen': fullScreen(); break;
     case 'help': gameplayHelp(); break;
-    case 'sound': prefs.mute=!prefs.mute; applyPrefs(); break;
+    case 'sound': prefs.mute=!prefs.mute; applyPrefs(); if (!prefs.mute) sound('press'); break;
     case 'create': starting('create'); break;
     case 'practice': starting('practice',{game:id}); break;
     case 'spectate': starting('join',{code:main.querySelector('[name="code"]')?.value.trim(),spectator:true}); break;
+    case 'home-profile':
+      profileScope='home';
+      modalProfile={...formProfile()};
+      show('你的角色',profileForm(modalProfile,profileScope));
+      break;
     case 'avatar': case 'color': {
-      const editing=dialog.open&&dialog.querySelector('.identity');
-      const current=editing?modalProfile:formProfile();
-      current[action]=(action==='avatar'?avatars:colors)[Number(index)];
-      if (editing) {
-        current.name=dialog.querySelector('[name="nickname"]').value;
-        dialog.querySelector('.identity').outerHTML=profileForm(current,true);
-      } else {
-        write(localStorage,'chaos-profile',profile);
-        render();
-      }
+      modalProfile[action]=(action==='avatar'?avatars:colors)[Number(index)];
+      modalProfile.name=dialog.querySelector('[name="nickname"]').value;
+      dialog.querySelector('.identity').outerHTML=profileForm(modalProfile,profileScope);
+      dialog.querySelector(`[data-action="${action}"][data-index="${index}"]`).focus({preventScroll:true});
       break;
     }
     case 'rules': show('房間規則',settingsForm(room.settings)); break;
     case 'edit-profile': {
       const me=room.people.find(p=>p.id===session.id);
+      profileScope='room';
       modalProfile={name:me.name,avatar:me.avatar,color:me.color};
-      show('編輯角色',profileForm(modalProfile,true));
+      show('編輯角色',profileForm(modalProfile,profileScope));
       break;
     }
     case 'save-profile': {
       const current={...modalProfile,name:dialog.querySelector('[name="nickname"]').value.trim()};
-      send('profile',current,true,()=>{profile=current;write(localStorage,'chaos-profile',profile);dialog.close();});
+      function save() {
+        profile=current;
+        const field=main.querySelector('#nickname');
+        if (field) field.value=current.name;
+        write(localStorage,'chaos-profile',profile);
+        dialog.close();
+        render();
+      }
+      if (id==='home') save();
+      else send('profile',current,true,save);
       break;
     }
-    case 'game-guide': {
-      const g=catalog[id];
-      show(g.name,`<div class="detail-guide" style="--accent:${categories[g.category].color}"><span class="category-icon">${g.icon}</span><p>${g.description}</p><p class="muted">${g.min}–${g.max} 人 · 約 ${g.seconds} 秒</p>${btn('和 AI 練習','practice','primary',`data-id="${id}"`)}</div>`);
+    case 'game-guide': case 'live-guide': showGameGuide(id,action==='live-guide'); break;
+    case 'guide-try': {
+      const chosen=Number(index);
+      sound(chosen===guideFor(id).example[3]?'correct':'wrong');
+      if (dialog.open&&modalGuide) showGameGuide(id,modalGuide.live,chosen);
+      else { guideAnswer=chosen; render(); }
       break;
     }
     case 'copy': copyInvite(); break;
@@ -417,7 +480,9 @@ document.addEventListener('click',event=>{
       if (!send('leave')) exitSession();
       else dialog.close();
       break;
-    case 'ready': case 'mode': case 'start': case 'lock': case 'bot': case 'lobby': case 'replay': send(action);break;
+    case 'ready': send(action,{},true,()=>sound('ready')); break;
+    case 'advance': send(action,{round:room.round,phase:room.phase},true,()=>sound('ready')); break;
+    case 'mode': case 'start': case 'lock': case 'bot': case 'lobby': case 'replay': send(action);break;
     case 'manage': {
       const p=room.people.find(p=>p.id===id);
       if (!p) return;
@@ -426,10 +491,11 @@ document.addEventListener('click',event=>{
     }
     case 'transfer': case 'kick': send(action,{target:id},true,()=>dialog.close()); break;
     case 'pick': send('pick',{game:id}); break;
+    case 'pick-filter': pickFilter=id; render(); break;
     case 'reaction': send('chat',{text,reaction:true}); break;
     case 'sticker': send('chat',{text,reaction:'sticker'}); break;
     case 'answer': input(JSON.parse(value)); break;
-    case 'floor-direction': floorDirection=JSON.parse(value);paintFloor();break;
+    case 'floor-direction': sound('tap');floorDirection=JSON.parse(value);paintFloor();break;
     case 'floor-cell':
       if (!floorDirection) notice('請先選擇你的移動方向。');
       else input({direction:floorDirection,target:Number(value)});
@@ -440,7 +506,7 @@ document.addEventListener('click',event=>{
       show(items[id][0],`<p>${items[id][1]}</p>${id==='steal'&&targets.length?`<label class="field-label">指定對手<select name="target">${targets.map(p=>`<option value="${p.id}">${esc(p.name)} · ${p.score} 分</option>`).join('')}</select></label>`:''}${active?btn('使用道具','use-item','primary',`data-id="${id}"`):'<p class="muted">此道具目前無法使用。</p>'}`);
       break;
     }
-    case 'use-item': send('item',{item:id,target:dialog.querySelector('[name="target"]')?.value},true,()=>{dialog.close();notice('道具已使用。');});break;
+    case 'use-item': send('item',{item:id,target:dialog.querySelector('[name="target"]')?.value},true,()=>{sound('item');dialog.close();notice('道具已使用。');});break;
     case 'history-detail':
       matchForDownload=history[Number(index)];
       show('遊戲紀錄',finalView(matchForDownload));
@@ -456,6 +522,16 @@ document.addEventListener('submit',event=>{
   event.preventDefault();
   unlockAudio();
   const data=new FormData(form);
+  if (kind==='entry-name') {
+    const nickname=String(data.get('nickname')).trim();
+    if (!nickname || [...nickname].length>18) { notice('請輸入 1～18 字的暱稱。'); return; }
+    profile.name=nickname;
+    write(localStorage,'chaos-profile',profile);
+    dialog.close();
+    const {type,details}=deferredEntry;
+    deferredEntry=undefined;
+    starting(type,details);
+  }
   if (kind==='join') { code=String(data.get('code')).trim();starting('join',{code}); }
   if (kind==='chat') {
     const field=form.elements.message;
@@ -492,7 +568,7 @@ document.addEventListener('keydown',event=>{
   const direction={ArrowUp:'up',w:'up',ArrowDown:'down',s:'down',ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right'}[event.key];
   if (direction && control?.type==='move') { event.preventDefault();input(direction); }
   else if (direction && control?.type==='floor') { event.preventDefault();floorDirection=direction;paintFloor(); }
-  else if (/^[1-9]$/.test(event.key)&&control?.type==='choice'&&!event.repeat) {
+  else if (/^[1-9]$/.test(event.key)&&control?.type==='choice'&&!control.groups&&!event.repeat) {
     const option=control.options[Number(event.key)-1];
     if (option) { event.preventDefault();input(option[0]); }
   }

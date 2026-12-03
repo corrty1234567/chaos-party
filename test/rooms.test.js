@@ -70,6 +70,12 @@ test('WebSocket 雙人與觀戰同步、祕密選項、結算、逾時、連續�
   for (let round=1;round<=3;round++) {
     await a.state(r=>r.phase==='selection'&&r.round===round);
     await a.ack(a.send('pick',{game:chosen[round-1]}));
+    const tutorial=await a.state(r=>r.phase==='tutorial'&&r.round===round);
+    assert.equal(tutorial.gate.count,0);
+    await a.ack(a.send('advance',{round,phase:'tutorial'}));
+    await b.state(r=>r.phase==='tutorial'&&r.round===round&&r.gate.count===1);
+    if (round===1) await spectator.refuse(spectator.send('advance',{round,phase:'tutorial'}));
+    await b.ack(b.send('advance',{round,phase:'tutorial'}));
     const arbiter=await a.state(r=>r.phase==='play'&&r.round===round);
     const partner=await b.state(r=>r.phase==='play'&&r.round===round);
     const watch=await spectator.state(r=>r.phase==='play'&&r.round===round);
@@ -86,6 +92,8 @@ test('WebSocket 雙人與觀戰同步、祕密選項、結算、逾時、連續�
     assert.equal(results.result.rows.length,2);
     if (round===1) assert.equal(results.result.rows[0].id,sb.id);
     if (round===3) assert.equal(results.result.rows.find(p=>p.id===sb.id).points,0);
+    await a.ack(a.send('advance',{round,phase:'result'}));
+    await b.ack(b.send('advance',{round,phase:'result'}));
   }
   const final=await b.state(r=>r.phase==='final');
   assert.equal(final.final.ranking.length,2);
@@ -169,6 +177,7 @@ test('道具受使用階段、每輪次數、護盾及最低總分保護約束',
   const [a,b]=room.players;
   room.match=[a,b];
   room.phase='result';
+  room.confirmed=new Set();
   room.round=1;
   room.result={notes:[]};
   a.inventory=['steal','steal','veto'];
@@ -186,4 +195,36 @@ test('道具受使用階段、每輪次數、護盾及最低總分保護約束',
   assert.equal(b.score,0);
   assert.equal(a.score,15);
   assert.equal(a.stats.disrupt,1);
+});
+
+test('單人教學不限時，只有玩家確認後才進入倒數',()=>{
+  let now=10000;
+  const engine=new Rooms({now:()=>now,send:()=>{}});
+  engine.receive('a',{type:'practice',name:'練習者',game:'stars'});
+  const room=[...engine.rooms.values()][0];
+  now=room.deadline;
+  engine.tick();
+  assert.equal(room.phase,'tutorial');
+  assert.equal(room.deadline,null);
+  now+=120000;
+  engine.tick();
+  assert.equal(room.phase,'tutorial');
+  engine.receive('a',{type:'advance',round:1,phase:'tutorial'});
+  assert.equal(room.phase,'countdown');
+});
+
+test('多人標準教學在未全員確認時保留 42 秒',()=>{
+  const {engine,room,advance}=roomFixture();
+  engine.receive('a',{type:'ready'});
+  engine.receive('b',{type:'ready'});
+  engine.receive('a',{type:'start'});
+  const tutorialStart=room.deadline;
+  advance(tutorialStart);
+  assert.equal(room.phase,'tutorial');
+  assert.equal(room.deadline,tutorialStart+42000);
+  engine.receive('a',{type:'advance',round:1,phase:'tutorial'});
+  advance(tutorialStart+10000);
+  assert.equal(room.phase,'tutorial');
+  advance(tutorialStart+42000);
+  assert.equal(room.phase,'countdown');
 });

@@ -4,7 +4,7 @@ import { games } from './games/index.js';
 import { int,pick,shuffle } from './games/common.js';
 import { board,rankRound,awards } from './results.js';
 
-const phases={selection:9000,roll:2600,tutorial:6500,countdown:3000,result:10000};
+const phases={selection:23000,roll:2400,tutorial:42000,countdown:3000,result:20000};
 const pace={fast:.78,standard:1,relaxed:1.16};
 const difficulties=['easy','normal','hard'];
 const own=(object,key)=>typeof key==='string' && Object.hasOwn(object,key);
@@ -207,13 +207,21 @@ export class Rooms {
           room.votes.set(p.id,m.game);
         }
         break;
+      case 'advance': {
+        if (m.round!==room.round || m.phase!==room.phase || !['tutorial','result'].includes(room.phase) || !room.match.includes(p)) {
+          fail('這個畫面已經結束。');
+        }
+        room.confirmed.add(p.id);
+        if (this.allConfirmed(room,now)) this.nextStep(room,now);
+        break;
+      }
       case 'input': {
         if (room.phase!=='play'||!room.match.includes(p)||m.round!==room.round||now>=room.gameState.end) fail('這輪操作已失效。');
         const game=games[room.game];
         room.gameState.now=now;
         const adjusted=Math.max(room.gameState.start,now-Math.min(120,(p.rtt??0)/2));
         if (!game.input(room.gameState,p.id,m.value,room.context,adjusted,m.stage)) {
-          if (['maze','territory','clicks'].includes(room.game)) return false;
+          if (['maze','territory','clicks','stars'].includes(room.game)) return false;
           fail('這個操作不可用或已提交。');
         }
         break;
@@ -292,6 +300,7 @@ export class Rooms {
     room.result=null;
     room.final=null;
     room.lastTrivia=null;
+    room.categoryCount={};
     room.usedGames.clear();
     this.prepare(room,now);
   }
@@ -310,11 +319,21 @@ export class Rooms {
     room.next={};
     room.options=shuffle(this.options(room));
     const mode=room.mods.chooser?'manual':room.mods.vote?'vote':room.settings.selection;
-    if (room.practiceGame || mode==='random') return this.roll(room,room.practiceGame??room.options[0],now);
+    if (room.practiceGame || mode==='random') return this.roll(room,room.practiceGame??this.randomGame(room),now);
     room.chooser=mode==='manual'?(room.mods.chooser??room.host):null;
     room.votes=new Map();
     room.deadline=now+this.ms(room,'selection');
     room.phase='selection';
+  }
+
+  randomGame(room) {
+    if (room.settings.category!=='all') return room.options[0];
+    const openers=new Set(['stars','rush','shapes','minority','roulette']);
+    const options=room.round===1?room.options.filter(id=>openers.has(id)&&(id!=='minority'||room.match.length>2)):room.options;
+    const available=options.length?options:room.options;
+    const count=id=>room.categoryCount[games[id].category]??0;
+    const fewest=Math.min(...available.map(count));
+    return available.find(id=>count(id)===fewest);
   }
 
   roll(room,id,now) {
@@ -327,10 +346,36 @@ export class Rooms {
 
   ms(room,phase) { return Math.round(phases[phase]*pace[room.settings.pace]*this.scale); }
 
+  beginPause(room,phase,now) {
+    room.phase=phase;
+    room.confirmed=new Set();
+    room.earliestAdvance=now+Math.round(1200*this.scale);
+    room.deadline=room.practice?null:now+this.ms(room,phase);
+  }
+
+  waitingPlayers(room) {
+    return room.match.filter(p=>p.online&&!p.bot&&!p.left);
+  }
+
+  allConfirmed(room,now) {
+    if (now<room.earliestAdvance) return false;
+    const eligible=this.waitingPlayers(room);
+    return eligible.length>0 && eligible.every(p=>room.confirmed.has(p.id));
+  }
+
+  nextStep(room,now) {
+    if (room.phase==='tutorial') {
+      room.phase='countdown';
+      room.deadline=now+this.ms(room,'countdown');
+    } else if (room.round===room.settings.rounds) this.conclude(room,now);
+    else this.prepare(room,now);
+  }
+
   play(room,now) {
     room.phase='play';
     room.usedGames.add(room.game);
     const game=games[room.game];
+    room.categoryCount[game.category]=(room.categoryCount[game.category]??0)+1;
     const level=room.mods.hard?Math.min(2,difficulties.indexOf(room.settings.difficulty)+1):difficulties.indexOf(room.settings.difficulty);
     const seconds=Math.min(90,Math.max(15,game.seconds*pace[room.settings.pace]*[1.1,1,.9][level]));
     room.deadline=now+Math.ceil(seconds*1000*this.scale);
@@ -375,8 +420,7 @@ export class Rooms {
     room.gameState=null;
     room.context=null;
     room.botAt=null;
-    room.phase='result';
-    room.deadline=now+this.ms(room,'result');
+    this.beginPause(room,'result',now);
   }
 
   chaos(room) {
@@ -441,19 +485,17 @@ export class Rooms {
           }
         }
         if (s.done) { this.finish(room,now); room.dirty=true; }
+      } else if (['tutorial','result'].includes(room.phase) &&
+        (this.allConfirmed(room,now) || (room.deadline!==null && now>=room.deadline))) {
+        this.nextStep(room,now);
+        room.dirty=true;
       } else if (room.deadline!==null && now>=room.deadline) {
         if (room.phase==='selection') {
           const tally=room.options.map(id=>[id,[...room.votes.values()].filter(x=>x===id).length]).sort((a,b)=>b[1]-a[1]);
           this.roll(room,pick(tally.filter(x=>x[1]===tally[0][1]))[0],now);
         } else if (room.phase==='roll') {
-          room.phase='tutorial'; room.deadline=now+this.ms(room,'tutorial');
-        } else if (room.phase==='tutorial') {
-          room.phase='countdown'; room.deadline=now+this.ms(room,'countdown');
+          this.beginPause(room,'tutorial',now);
         } else if (room.phase==='countdown') this.play(room,now);
-        else if (room.phase==='result') {
-          if (room.round===room.settings.rounds) this.conclude(room,now);
-          else this.prepare(room,now);
-        }
         room.dirty=true;
       }
       if (room.dirty) this.publish(room);
@@ -516,6 +558,8 @@ export class Rooms {
     const hidden=Boolean(room.mods?.hidden&&['roll','tutorial','countdown','play'].includes(phase));
     const people=room.players.filter(x=>!x.left).map(x=>({id:x.id,name:x.name,avatar:x.avatar,color:x.color,bot:x.bot,spectator:x.spectator,online:x.online,ready:x.ready,rtt:x.rtt}));
     const ranking=room.match&&!hidden&&phase!=='lobby'?board(room.match):[];
+    const eligible=['tutorial','result'].includes(phase)?this.waitingPlayers(room):[];
+    const gate=eligible.length?{count:eligible.filter(x=>room.confirmed.has(x.id)).length,total:eligible.length,allowed:eligible.includes(p),ready:room.confirmed.has(p.id)}:null;
     return {
       type:'state',serverNow:this.now(),room:{
         code:room.code,host:room.host,locked:room.locked,practice:room.practice,phase,deadline:room.deadline,
@@ -523,7 +567,7 @@ export class Rooms {
         effectiveDifficulty:room.mods?.hard?difficulties[Math.min(2,difficulties.indexOf(room.settings.difficulty)+1)]:room.settings.difficulty,
         hidden,ranking,chat:room.chat,options:phase==='selection'?room.options:[],chooser:phase==='selection'?room.chooser:null,
         vote:phase==='selection'?room.votes.get(p.id):null, votes:phase==='selection'?room.votes.size:0,
-        result:phase==='result'?room.result:null,final:phase==='final'?room.final:null,mods:phase==='play'||phase==='tutorial'?{underdog:p.effects.some(x=>x.id==='underdog'&&x.round===room.round)}:{},
+        result:phase==='result'?room.result:null,final:phase==='final'?room.final:null,gate,mods:phase==='play'||phase==='tutorial'?{underdog:p.effects.some(x=>x.id==='underdog'&&x.round===room.round)}:{},
         screen:phase==='play'?{...games[room.game].view(room.gameState,p.id,room.context), spectator:p.spectator||!room.match.includes(p)}:null,
         inventory:p.inventory,itemUsed:p.used===(phase==='result'?room.round+1:room.round)
       }

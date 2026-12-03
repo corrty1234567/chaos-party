@@ -22,5 +22,7 @@ import risk from './risk.js';
 import boxes from './boxes.js';
 import roulette from './roulette.js';
 import chain from './chain.js';
+import stars from './stars.js';
+import rush from './rush.js';
 
-export const games=Object.fromEntries([minority,guess,dilemma,auction,buttons,trivia,timer,reaction,clicks,stroop,shapes,bomb,floor,territory,resources,maze,memory,math,odd,code,risk,boxes,roulette,chain].map(game=>[game.id,game]));
+export const games=Object.fromEntries([minority,guess,dilemma,auction,buttons,trivia,timer,reaction,clicks,stroop,shapes,bomb,floor,territory,resources,maze,memory,math,odd,code,risk,boxes,roulette,chain,stars,rush].map(game=>[game.id,game]));

@@ -66,7 +66,9 @@ function module(id, rules, type) {
       Object.assign(s,rules.init?.(ctx,s));
       if (type==='staged') {
         s.answers = new Map();
-        s.phaseEnd = s.start + Math.floor((s.end-s.start)/(rules.steps ?? 1));
+        s.phaseLength=Math.ceil((s.end-s.start)/(rules.steps ?? 1));
+        s.phaseStarted=s.start;
+        s.phaseEnd=Math.min(s.end,s.start+s.phaseLength);
         rules.open?.(s,ctx);
       }
       return s;
@@ -101,14 +103,14 @@ function module(id, rules, type) {
       }
       const eligible=rules.ids?.(s) ?? s.ids;
       const ready=eligible.every(id=>s.answers.has(id));
-      const opened=s.stage===0?s.start:s.start+Math.floor((s.end-s.start)*s.stage/(rules.steps ?? 1));
-      if (now<s.phaseEnd && !(rules.early && ready && now>=opened+600)) return false;
+      if (now<s.phaseEnd && !(rules.early!==false && ready && now>=s.phaseStarted+600)) return false;
       rules.resolve(s,ctx);
       s.stage++;
       if (s.stage>=(rules.steps ?? 1) || s.done) {
         s.done=true;
       } else {
-        s.phaseEnd=s.start+Math.floor((s.end-s.start)*(s.stage+1)/(rules.steps ?? 1));
+        s.phaseStarted=now;
+        s.phaseEnd=Math.min(s.end,now+s.phaseLength);
         s.answers.clear();
         rules.open?.(s,ctx);
       }

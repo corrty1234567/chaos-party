@@ -5,7 +5,12 @@ export default staged('resources',{
   init(ctx,s) { return { stock:asRecords(s.ids,()=>({wood:3,metal:0,gem:0})) }; },
   view(s,id,ctx) {
     const r=s.stock[id];
-    return {prompt:'這一輪你怎麼求生？',hint:`第 ${s.stage+1}/5 局 · 木材 1 分，金屬 2 分，寶石 4 分。搶奪每次最多取走一單位，守備可反制。`,badges:r?[`木材 ${r.wood}`,`金屬 ${r.metal}`,`寶石 ${r.gem}`,`價值 ${value(r)}`]:[],control:choose([['collect','採集 +2 金屬'],['trade','交易 2 木材 → 1 寶石'],['defend','防禦 +1 木材'],...s.ids.filter(p=>p!==id).map(p=>['raid:'+p,'搶奪 '+label(ctx,p)])])};
+    const actions=[['collect','⛏ 採集'],['trade','🤝 交易'],['defend','🛡 防禦']];
+    const raids=s.ids.filter(p=>p!==id).map(p=>['raid:'+p,label(ctx,p)]);
+    return {prompt:'這一輪你怎麼求生？',hint:`第 ${s.stage+1}/5 局 · 木材值 1 分，金屬值 2 分，寶石值 4 分。`,
+      badges:r?[`木材 ${r.wood}`,`金屬 ${r.metal}`,`寶石 ${r.gem}`,`價值 ${value(r)}`]:[],control:{...choose([...actions,...raids]),
+        optionNotes:{collect:'拿 2 份金屬',trade:'用 2 木材換 1 寶石',defend:'擋下掠奪，另拿 1 木材'},
+        groups:[{size:actions.length},{label:'⚔ 搶奪對手',size:raids.length}]}};
   },
   resolve(s,ctx) {
     for (const [id,act] of s.answers) {

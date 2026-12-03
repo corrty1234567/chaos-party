@@ -1,4 +1,5 @@
 import { avatars,colors,categories,catalog } from './catalog.js';
+import { guideFor } from './guides.js';
 
 export const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 export const icon=(value,cls='')=>`<span class="icon ${cls}" aria-hidden="true">${value}</span>`;
@@ -6,23 +7,28 @@ export const btn=(label,action,cls='secondary',extra='')=>`<button class="button
 export const initials=(p,size='')=>`<span class="avatar ${size}" style="--player:${esc(p.color)}">${esc(p.avatar)}</span>`;
 export const name=(p)=>`<span class="person-name">${esc(p?.name)}</span>`;
 
-export function profileForm(p,edit=false) {
+export function profileForm(p,scope='room') {
   return `<section class="panel identity">
-    <div class="section-head">${icon('♙','icon-purple')}<div><h2>${edit?'編輯角色':'你的角色'}</h2><p>選一個代表你的派對身分</p></div></div>
-    <label class="field-label" for="nickname">玩家暱稱</label>
-    <input id="nickname" name="nickname" autocomplete="nickname" placeholder="輸入你的暱稱" maxlength="36" value="${esc(p.name)}">
+    <label class="field-label" for="edit-nickname">玩家暱稱</label>
+    <input id="edit-nickname" name="nickname" autocomplete="nickname" placeholder="輸入你的暱稱" maxlength="36" value="${esc(p.name)}">
     <span class="field-label">選擇頭像</span>
     <div class="avatar-options" aria-label="選擇頭像">${avatars.map((a,i)=>`<button type="button" class="avatar-option ${a===p.avatar?'chosen':''}" data-action="avatar" data-index="${i}" aria-pressed="${a===p.avatar}">${a}</button>`).join('')}</div>
     <span class="field-label">代表色</span>
     <div class="swatches" aria-label="代表色">${colors.map((color,i)=>`<button type="button" class="swatch ${color===p.color?'chosen':''}" style="--color:${color}" data-action="color" data-index="${i}" aria-label="${['紫','粉','黃綠','藍','綠','橘','靛','紅'][i]}色" aria-pressed="${color===p.color}"></button>`).join('')}</div>
-    ${edit?btn('儲存角色','save-profile','primary wide'):''}
+    ${btn('儲存角色','save-profile','primary wide',`data-id="${scope}"`)}
   </section>`;
 }
 
 export function catalogMarkup(filter='all',all=false) {
   if (!all) {
-    return `<section class="catalog-section" id="mini-games"><div class="catalog-heading"><div><span class="eyebrow"><i></i> 迷你遊戲圖鑑</span><h2>每一局，都是新的混亂<span>.</span></h2></div>${btn('查看全部 24 款','catalog','secondary')}</div>
-    <div class="category-cards">${Object.entries(categories).map(([key,c])=>`<button class="category-card" style="--accent:${c.color}" data-action="filter-catalog" data-id="${key}"><span class="category-icon">${c.icon}</span><strong>${c.name}</strong><small>${Object.values(catalog).filter(g=>g.category===key).length} 款遊戲</small></button>`).join('')}</div></section>`;
+    return `<section class="catalog-section" id="mini-games"><div class="catalog-heading"><div><h2>選一款暖身</h2><p>先試一小局，再揪朋友來玩。</p></div>${btn(`全部 ${Object.keys(catalog).length} 款遊戲`,'catalog','secondary')}</div>
+    <div class="feature-cards">${['stars','rush','shapes'].map(id=>{
+      const g=catalog[id];
+      return `<article class="feature-card" data-game="${id}">
+        <div class="feature-art" aria-hidden="true"><span>${g.icon}</span></div>
+        <div class="feature-copy"><span class="card-meta">${categories[g.category].name} · 約 ${g.seconds} 秒</span><h3>${g.name}</h3>${btn('試玩','practice','secondary',`data-id="${id}" aria-label="試玩${g.name}"`)}</div>
+      </article>`;
+    }).join('')}</div></section>`;
   }
   return `<section class="catalog-page page-enter"><div class="page-heading"><span class="eyebrow"><i></i> 遊戲圖鑑</span><h1>迷你遊戲</h1><p>挑一款暖身，或先看看每款遊戲的操作。</p></div>
     <div class="filters" aria-label="遊戲分類">${[['all','全部'],...Object.entries(categories).map(([k,c])=>[k,c.name])].map(([k,l])=>btn(l,'filter-catalog',filter===k?'selected-filter':'secondary',`data-id="${k}" aria-pressed="${filter===k}"`)).join('')}</div>
@@ -31,33 +37,44 @@ export function catalogMarkup(filter='all',all=false) {
 
 export function home(p,code,status,canResume) {
   return `<div class="page-enter">
+    <div class="entry-grid">
     <section class="hero">
       <div class="hero-art" aria-hidden="true"><img src="/party-hero.webp" alt="" fetchpriority="high"></div>
       <div class="hero-copy">
-        <span class="hero-kicker"><i></i> 即時多人連線派對</span>
         <h1 aria-label="CHAOS PARTY"><span>CHAOS</span><em>PARTY<span>.</span></em></h1>
-        <p class="hero-sub">混<span>亂</span>派<span>對</span></p>
-        <p class="hero-lead">測試手速、猜透朋友、賭上運氣。<br>揪上朋友，一起把房間玩到失控。</p>
-        <div class="hero-facts"><span>${icon('♙')} 2–16 人連線</span><span>${icon('▦')} 24 款迷你遊戲</span><span>${icon('✦')} 免註冊遊玩</span></div>
+        <p class="hero-sub">混亂派對</p>
+        <p class="hero-lead">跟朋友拚手速、鬥心機、試手氣。</p>
       </div>
+      <div class="hero-facts"><span>2–16 人連線</span><span>${Object.keys(catalog).length} 款遊戲</span><span>免註冊</span></div>
     </section>
-    <div class="entry-grid">
-      ${profileForm(p)}
       <section class="launch" aria-label="開始遊戲">
-        <div class="section-head launch-head">${icon('ϟ','icon-lime')}<div><h2>開始派對</h2><p>開一間房，或加入朋友的混亂現場。</p></div></div>
-        ${canResume?btn('回到目前房間','room','primary wide'):''}
-        <div class="launch-grid">
-          <article class="launch-card create-card"><span class="launch-icon" aria-hidden="true">✚</span><h3>建立房間</h3><p>自己當房主，邀請好友進場。</p>${btn('建立房間','create','primary wide')}</article>
-          <article class="launch-card join-card"><span class="launch-icon" aria-hidden="true">⌑</span><h3>加入房間</h3><p>輸入朋友分享的六位代碼。</p>
-            <form data-form="join" class="join-inline"><input name="code" aria-label="六位房間代碼" inputmode="numeric" pattern="[0-9]{6}" placeholder="輸入房間代碼" maxlength="6" value="${esc(code)}" required><button class="button join-button">加入</button></form>
-            <button class="text-button spectate" data-action="spectate">以觀眾身分加入</button>
-          </article>
+        <div class="launch-title"><h2>開始派對</h2><p class="connection-line"><i class="${status}"></i><span id="connection-text">${statusText(status)}</span></p></div>
+        <div class="entry-profile">
+          <button class="profile-trigger" data-action="home-profile" aria-label="更換頭像與代表色" title="更換頭像與代表色">${initials(p)}<span aria-hidden="true">✎</span></button>
+          <label for="nickname">玩家暱稱<input id="nickname" name="nickname" autocomplete="nickname" placeholder="輸入你的暱稱" maxlength="36" value="${esc(p.name)}"></label>
         </div>
-        <button class="practice-strip" data-action="practice"><span class="launch-icon" aria-hidden="true">♜</span><span><strong>單人練習</strong><small>和 AI 電腦玩家暖身</small></span><span class="practice-cta">開始練習</span></button>
-        <p class="connection-line"><i class="${status}"></i><span id="connection-text">${statusText(status)}</span></p>
+        ${canResume?btn('回到目前房間','room','primary wide'):btn('<span aria-hidden="true">＋</span> 建立房間','create','primary wide create-main')}
+        <div class="join-block ${code?'invite-found':''}">
+            <label class="field-label" for="join-code">朋友的房間代碼</label>
+            <form data-form="join" class="join-inline"><input id="join-code" name="code" aria-label="六位房間代碼" inputmode="numeric" pattern="[0-9]{6}" placeholder="輸入房間代碼" maxlength="6" value="${esc(code)}" required><button class="button join-button">加入</button></form>
+            ${code?'<p class="invite-note">已填入邀請連結的代碼。</p>':''}
+            <button class="text-button spectate" data-action="spectate">以觀眾身分加入</button>
+        </div>
+        <button class="practice-strip" data-action="practice"><span class="launch-icon" aria-hidden="true">✦</span><span><strong>單人練習</strong><small>和 AI 玩三輪</small></span><span class="practice-cta">開始練習</span></button>
       </section>
     </div>
     ${catalogMarkup()}
+  </div>`;
+}
+
+export function gameGuide(id,selected) {
+  const {goal,steps,example:[question,a,b,correct,answer]}=guideFor(id);
+  return `<div class="guide-grid">
+    <div class="guide-steps"><p class="guide-goal"><strong>贏法</strong> ${esc(goal)}</p>
+      <ol>${steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol></div>
+    <div class="guide-demo"><h3>先試一題</h3><p>${esc(question)}</p>
+      <div class="guide-choices">${[a,b].map((label,i)=>btn(esc(label),'guide-try',selected===i?'demo-choice picked':'demo-choice',`data-id="${id}" data-index="${i}" data-key="guide-${i}" aria-pressed="${selected===i}"`)).join('')}</div>
+      <p class="demo-response ${selected===correct?'demo-correct':''}" role="status">${selected===undefined?'點一下選項，就會看到解答。':`${selected===correct?'✓ 答對了。':'再想想。'} ${esc(answer)}`}</p></div>
   </div>`;
 }
 
@@ -89,6 +106,6 @@ export function settingsForm(s) {
 
 export function personalSettings(prefs) {
   return `<div class="personal-settings"><label class="volume">音量 <output id="volume-value">${prefs.volume}%</output><input type="range" name="volume" min="0" max="100" value="${prefs.volume}"></label>
-  ${[['mute','靜音'],['music','背景音樂'],['reduced','減少動畫'],['colorblind','色盲友善模式']].map(([key,title])=>`<label class="toggle-pref"><span>${title}</span><input type="checkbox" role="switch" name="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
+  ${[['mute','靜音'],['music','背景音樂'],['sfx','遊戲音效'],['reduced','減少動畫'],['colorblind','色盲友善模式']].map(([key,title])=>`<label class="toggle-pref"><span>${title}</span><input type="checkbox" role="switch" name="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
   <div class="inline-actions">${btn('切換全螢幕','fullscreen')}${btn('玩法說明','help')}</div></div>`;
 }

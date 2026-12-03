@@ -67,7 +67,9 @@ test('桌面、手機觸控及平板觀戰以不同 WebSocket 工作階段跨來
   assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   if (process.env.QA_SCREENSHOT_DIR) await b.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'home-mobile.png'),fullPage:true,animations:'disabled'});
   await b.locator('#nickname').fill('手機乙');
+  await b.getByRole('button',{name:'更換頭像與代表色'}).tap();
   await b.locator('[data-action="avatar"][data-index="2"]').tap();
+  await b.getByRole('button',{name:'儲存角色'}).tap();
   await b.getByRole('button',{name:'加入',exact:true}).tap();
   await c.locator('#nickname').fill('平板丙');
   await c.getByRole('button',{name:'以觀眾身分加入'}).tap();
@@ -94,6 +96,14 @@ test('桌面、手機觸控及平板觀戰以不同 WebSocket 工作階段跨來
     await isVisible(pick,10000);
     await pick.click();
     if (game==='guess') {
+      await a.getByRole('button',{name:'40',exact:true}).click();
+      await isVisible(a.getByText(/答對了.*40.2/));
+      if (process.env.QA_SCREENSHOT_DIR) await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'how-to.png'),fullPage:false,animations:'disabled'});
+    }
+    await a.getByRole('button',{name:'看懂了，準備開始'}).click();
+    await isVisible(a.getByRole('button',{name:'已確認，等待其他玩家',exact:false}));
+    await b.getByRole('button',{name:'看懂了，準備開始'}).tap();
+    if (game==='guess') {
       await a.getByRole('spinbutton',{name:'輸入 0–100'}).fill('50');
       await b.getByRole('spinbutton',{name:'輸入 0–100'}).fill('17');
       assert.equal(await c.locator('.play-card [name=answer]').count(),0);
@@ -108,6 +118,9 @@ test('桌面、手機觸控及平板觀戰以不同 WebSocket 工作階段跨來
       await b.getByRole('button',{name:'綠色',exact:true}).tap();
     }
     await isVisible(a.getByText(`第 ${index+1} 輪結算`));
+    const proceed=index===2?'看總排名':'前往下一輪';
+    await a.getByRole('button',{name:proceed}).click();
+    await b.getByRole('button',{name:proceed}).tap();
   }
   await isVisible(c.getByRole('heading',{name:'混亂之王'}));
   await isVisible(a.getByRole('heading',{name:'完整排行榜'}));
@@ -133,17 +146,57 @@ test('遊戲圖鑑可進入指定遊戲的真人對 AI 單輪練習',async t=>{
   await isVisible(page.getByText('即時伺服器已連線'));
   await page.locator('#nickname').fill('練習玩家');
   await page.getByRole('button',{name:'迷你遊戲',exact:true}).click();
-  assert.equal(await page.locator('.game-card').count(),24);
+  assert.equal(await page.locator('.game-card').count(),26);
   await page.locator('[data-action="filter-catalog"][data-id="mind"]').click();
   assert.equal(await page.locator('.game-card').count(),6);
   await page.locator('[data-action="game-guide"][data-id="guess"]').click();
   await page.getByRole('button',{name:'和 AI 練習'}).click();
+  await isVisible(page.getByRole('button',{name:'看懂了，準備開始'}));
+  assert.equal(await page.locator('.tutorial-deadline').count(),0);
+  await page.getByRole('button',{name:'看懂了，準備開始'}).click();
   await isVisible(page.getByRole('spinbutton',{name:'輸入 0–100'}));
   assert.equal(await page.locator('.roster-row').count(),4);
   await page.getByRole('spinbutton',{name:'輸入 0–100'}).fill('29');
   await page.getByRole('button',{name:'確認送出'}).click();
+  await page.getByRole('button',{name:'看總排名'}).click();
   await isVisible(page.getByRole('heading',{name:'混亂之王'}));
   await page.getByRole('button',{name:'離開房間',exact:true}).click();
   await page.getByRole('button',{name:'離開',exact:true}).click();
   await isVisible(page.getByRole('heading',{name:'CHAOS PARTY'}));
+});
+
+test('從首頁試玩兩款新遊戲，驗證場景配樂和搶星、補貨音效',async t=>{
+  const service=createPartyServer({scale:.24,tickRate:15});
+  const url=await listen(service.server);
+  t.after(()=>service.close());
+  const browser=await chromium.launch({headless:true,executablePath:browserPath??defaultBrowser});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+    window.partyAudio=[];
+    const start=OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start=function(...args) {
+      window.partyAudio.push({voice:this.type,frequency:this.frequency.value});
+      return start.apply(this,args);
+    };
+  });
+  await page.goto(url);
+  await isVisible(page.getByText('即時伺服器已連線'));
+  await page.locator('#nickname').fill('星星玩家');
+  await page.getByRole('button',{name:'試玩搶星風暴'}).click();
+  await page.getByRole('button',{name:'看懂了，準備開始'}).click();
+  await page.waitForFunction(()=>{
+    if (document.querySelector('.game-feedback.correct')) return true;
+    document.querySelector('button.cell.gold,button.cell.star')?.click();
+    return false;
+  },{},{polling:150,timeout:6000});
+  await page.waitForFunction(()=>window.partyAudio.some(note=>note.voice==='square'),{},{timeout:4000});
+  await page.getByRole('button',{name:'離開房間',exact:true}).click();
+  await page.getByRole('button',{name:'離開',exact:true}).click();
+  await page.getByRole('button',{name:'試玩甜點搶單'}).click();
+  await page.getByRole('button',{name:'看懂了，準備開始'}).click();
+  await page.getByRole('button',{name:/補貨 草莓/}).click();
+  await isVisible(page.getByText('草莓已補貨 +2'));
+  await page.waitForFunction(()=>window.partyAudio.some(note=>note.voice==='sawtooth'),{},{timeout:4000});
+  assert.ok(await page.evaluate(()=>new Set(window.partyAudio.map(note=>note.frequency)).size>=9));
 });

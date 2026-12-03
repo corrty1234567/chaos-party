@@ -5,6 +5,7 @@ import { matches } from '../server/games/code.js';
 import { makeMaze } from '../server/games/maze.js';
 import { rankRound,board,awards } from '../server/results.js';
 import { catalog } from '../public/catalog.js';
+import { guideFor } from '../public/guides.js';
 
 const start=1_000_000;
 function players(n) {
@@ -14,11 +15,13 @@ function context(game,n=4,difficulty='normal') {
   return {players:players(n),difficulty,start,end:start+game.seconds*1000};
 }
 
-test('24 款遊戲皆可初始化、透過合法操作得分，並在時間內結算',async t=>{
+test('26 款遊戲都有教學，皆可透過合法操作得分並在時間內結算',async t=>{
   assert.deepEqual(Object.keys(games).sort(),Object.keys(catalog).sort());
-  assert.equal(Object.keys(games).length,24);
+  assert.equal(Object.keys(games).length,26);
   for (const game of Object.values(games)) {
     await t.test(game.name,()=>{
+      assert.equal(guideFor(game.id).steps.length,3);
+      assert.ok(guideFor(game.id).example[4]);
       for (const [n,level] of [[2,'easy'],[5,'normal'],[16,'hard']]) {
         const ctx=context(game,n,level);
         const s=game.init(ctx);
@@ -44,6 +47,41 @@ test('24 款遊戲皆可初始化、透過合法操作得分，並在時間內�
       }
     });
   }
+});
+
+test('搶星風暴的同一顆星只能領一次，連擊與踩陷阱由伺服器處理',()=>{
+  const game=games.stars;
+  const ctx=context(game,3);
+  const s=game.init(ctx);
+  const gold=s.tiles.indexOf('gold');
+  const stars=s.tiles.flatMap((item,i)=>item==='star'?[i]:[]).slice(0,2);
+  const trap=s.tiles.indexOf('trap');
+  assert.equal(game.input(s,'10',gold,ctx,start,0),true);
+  assert.equal(game.input(s,'11',gold,ctx,start,0),false);
+  for (const i of stars) {
+    s.now+=155;
+    assert.equal(game.input(s,'10',i,ctx,s.now,0),true);
+  }
+  assert.equal(s.scores['10'],7);
+  s.now+=155;
+  assert.equal(game.input(s,'10',trap,ctx,s.now,0),true);
+  assert.equal(s.scores['10'],6);
+  assert.equal(s.combos['10'],0);
+});
+
+test('甜點搶單撞單時由低分者先交，其他人保留水果',()=>{
+  const game=games.rush;
+  const ctx=context(game,2,'easy');
+  const s=game.init(ctx);
+  s.scores['10']=7;
+  const ticket='order-0';
+  assert.equal(game.input(s,'10',ticket,ctx,start,0),true);
+  assert.equal(game.input(s,'11',ticket,ctx,start,0),true);
+  game.tick(s,ctx,start+700);
+  assert.equal(s.scores['10'],8);
+  assert.deepEqual(s.baskets['10'],[2,2,2]);
+  assert.equal(s.served['11'],1);
+  assert.equal(s.stage,1);
 });
 
 test('全部迷你遊戲逾時後可正常結算',()=>{

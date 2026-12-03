@@ -1,5 +1,5 @@
 import { catalog,categories,items,reactions,stickers } from './catalog.js';
-import { esc,btn,initials,name,icon } from './layout.js';
+import { esc,btn,initials,name,icon,gameGuide } from './layout.js';
 
 const levels={easy:'簡單',normal:'普通',hard:'困難'};
 const stamps={lobby:'房間大廳',selection:'挑選遊戲',roll:'遊戲轉盤',tutorial:'回合教學',countdown:'同步倒數',play:'遊戲進行中',result:'回合結算',final:'最終結算'};
@@ -8,7 +8,8 @@ export const clock=(deadline,key='')=>deadline?`<span class="clock" data-deadlin
 export function roomHeader(room,me) {
   const online=room.people.filter(p=>p.online&&!p.bot&&!p.spectator).length;
   return `<header class="room-heading"><div><span class="eyebrow"><i></i> ${room.practice?'單人練習':stamps[room.phase]}</span><h1>${room.phase==='lobby'?'派對房間':room.phase==='final'?'派對結算':room.practice?'練習房':'混亂派對'}</h1><p>${room.round?`第 ${room.round} / ${room.settings.rounds} 輪 · `:''}${online} 位真人玩家在線</p></div>
-  <div class="room-head-actions">${room.practice?'':btn(`<span class="room-code">${room.code}</span> <small>複製邀請</small>`,'copy','secondary code-button')}${btn('離開房間','leave','secondary')}${me?.spectator?'<span class="seat-tag">觀戰中</span>':''}</div></header>`;
+  <div class="room-head-actions">${room.practice?'':btn(`<span class="room-code">${room.code}</span> <small>複製邀請</small>`,'copy','secondary code-button')}${btn('離開房間','leave','secondary')}${me?.spectator?'<span class="seat-tag">觀戰中</span>':''}</div></header>
+  ${room.round?`<progress class="match-progress" aria-label="比賽回合進度" value="${room.round}" max="${room.settings.rounds}"></progress>`:''}`;
 }
 export function roster(room,self) {
   const host=self===room.host;
@@ -23,7 +24,7 @@ export function roster(room,self) {
 
 export function chat(room) {
   return `<section class="panel chat"><div class="section-head">${icon('◌','icon-purple')}<div><h2>房間聊天室</h2></div></div>
-    <div class="chat-log" role="log" aria-label="聊天訊息">${room.chat.length?room.chat.map(m=>`<div class="chat-message ${m.sticker?'sticker':m.reaction?'reaction':''}"><b style="color:${m.color}">${esc(m.avatar)} ${esc(m.name)}</b><span>${esc(m.text)}</span></div>`).join(''):'<p class="muted">揪團、交換情報，或傳個表情。</p>'}</div>
+    <div class="chat-log" role="log" aria-label="聊天訊息">${room.chat.length?room.chat.map(m=>`<div class="chat-message ${m.sticker?'sticker':m.reaction?'reaction':''}"><b style="--message-color:${esc(m.color)}">${esc(m.avatar)} ${esc(m.name)}</b><span>${esc(m.text)}</span></div>`).join(''):'<p class="muted">揪團、交換情報，或傳個表情。</p>'}</div>
     <div class="reaction-bar">${reactions.map(e=>`<button class="reaction-button" data-action="reaction" data-text="${e}" aria-label="傳送 ${e}">${e}</button>`).join('')}</div>
     <div class="reaction-bar" aria-label="快速貼圖">${stickers.map(([label,e])=>`<button class="reaction-button" data-action="sticker" data-text="${e}" title="${label}" aria-label="傳送貼圖 ${label}">${e}</button>`).join('')}</div>
     <form data-form="chat" class="chat-form"><input name="message" placeholder="輸入訊息…" aria-label="聊天訊息" maxlength="180" autocomplete="off" required><button class="button primary" aria-label="送出聊天訊息">送出</button></form>
@@ -41,7 +42,7 @@ export function lobby(room,me) {
   const active=room.people.filter(p=>!p.spectator);
   const ready=active.filter(p=>p.online&&p.ready).length;
   return `<section class="panel lobby-card page-enter">
-    <div class="lobby-symbol" aria-hidden="true">✦</div><span class="eyebrow"><i></i> 派對尚未開始</span><h2>準備好製造混亂？</h2>
+    <div class="lobby-symbol" aria-hidden="true">✦</div><h2>準備開始比賽</h2>
     <p>${room.locked?'房間已上鎖。':room.practice?'使用同一套比賽規則與 AI 練習。':'分享代碼或邀請連結，等所有玩家準備完成。'}</p>
     <div class="ready-meter"><span>${ready} / ${active.length} 已準備</span><progress max="${active.length||1}" value="${ready}"></progress></div>
     <div class="inline-actions center">${me.spectator?'':btn(me.ready?'取消準備':'我準備好了','ready',me.ready?'secondary':'primary')}${host?btn('開始比賽','start','primary',active.length<2||ready!==active.length?'disabled':''):btn(me.spectator?'加入遊玩':'切換觀戰','mode','secondary')}${btn('編輯角色','edit-profile','secondary')}</div>
@@ -60,6 +61,14 @@ function notesMarkup(notes) {
   if (!notes?.length) return '';
   return `<ul class="round-notes">${notes.map(note=>`<li>${note.source?.startsWith('https://')?`<a href="${esc(note.source)}" target="_blank" rel="noopener noreferrer">查看題目來源</a>`:esc(note)}</li>`).join('')}</ul>`;
 }
+function phaseGate(room,label,waiting) {
+  const gate=room.gate;
+  if (!gate) return '';
+  return `<div class="phase-gate">
+    <p aria-live="polite">${room.practice?(gate.ready?'✓ 已確認':'準備好後再繼續'):`<strong>${gate.count} / ${gate.total}</strong> 位玩家已確認`}</p>
+    ${gate.allowed?btn(gate.ready?waiting:label,'advance','primary',gate.ready?'disabled':''):''}
+  </div>`;
+}
 function resultView(room) {
   const people=room.ranking;
   return `<section class="panel round-result page-enter"><div class="round-top"><div><span class="eyebrow"><i></i> 第 ${room.round} 輪結算</span><h2>${catalog[room.game].name}</h2></div>${clock(room.deadline,'result')}</div>
@@ -72,7 +81,7 @@ function resultView(room) {
       const delta=(room.result.previous.find(p=>p.id===row.id)?.rank??p.rank)-p.rank;
       return `<div class="result-row change-row" role="row"><div role="cell"><span class="rank-number">${row.rank??'—'}</span>${initials(p,'tiny')}${name(p)}</div><strong role="cell">+${row.points}</strong><span role="cell">${p.score} <span class="${delta>0?'gain':'loss'}">${delta?delta>0?'↑'+delta:'↓'+Math.abs(delta):''}</span></span><span role="cell">${p.gap}</span></div>`;
     }).join('')}
-  </div>${notesMarkup(room.result.notes)}</section>`;
+  </div>${phaseGate(room,room.round===room.settings.rounds?'看總排名':'前往下一輪','✓ 已確認，等待其他玩家')}${notesMarkup(room.result.notes)}</section>`;
 }
 
 export function finalView(final,host=false,live=false) {
@@ -96,7 +105,7 @@ function cellMarkup(board,control) {
   return `<div class="game-grid" style="--size:${board.size}" aria-label="遊戲格子">${board.cells.map((cell,i)=>{
     const text=esc(cell.text);
     const css=`class="cell ${cell.tone??''}" ${cell.color?`style="--tile:${esc(cell.color)}"`:''}`;
-    return options.has(i)?`<button type="button" ${css} data-action="${floor?'floor-cell':'answer'}" data-value="${i}" data-key="cell-${i}" aria-label="第 ${i+1} 格 ${text}">${text}</button>`:`<span ${css}>${text}</span>`;
+    return options.has(i)?`<button type="button" ${css} data-action="${floor?'floor-cell':'answer'}" data-value="${i}" data-key="cell-${i}" aria-label="第 ${i+1} 格 ${esc(cell.caption??cell.text)}">${text}</button>`:`<span ${css}>${text}</span>`;
   }).join('')}</div>`;
 }
 
@@ -107,7 +116,13 @@ function controlMarkup(control) {
     return `<div class="move-controls">${options.map(([key,text])=>btn(esc(text),control.type==='floor'?'floor-direction':'answer','secondary',`data-value="${actionValue(key)}" data-key="move-${key}"`)).join('')}</div>`;
   }
   if (control.type==='choice') {
-    return `<div class="choice-list">${control.options.map(([key,text],i)=>btn(esc(text),'answer','choice',`data-value="${actionValue(key)}" data-key="choice-${i}" data-shortcut="${i+1}" ${control.tones?.[i]?`style="--choice:${esc(control.tones[i])}"`:''}`)).join('')}</div>`;
+    const buttons=control.options.map(([key,text],i)=>btn(`<span>${esc(text)}${control.optionNotes?.[key]?`<small>${esc(control.optionNotes[key])}</small>`:''}</span>${i<9&&!control.groups?`<kbd aria-hidden="true">${i+1}</kbd>`:''}`,'answer','choice',`data-value="${actionValue(key)}" data-key="choice-${i}" ${control.tones?.[i]?`style="--choice:${esc(control.tones[i])}"`:''}`));
+    if (!control.groups) return `<div class="choice-list">${buttons.join('')}</div>`;
+    let start=0;
+    return control.groups.map(({label,size})=>{
+      const list=`<div class="choice-list">${buttons.slice(start,start+=size).join('')}</div>`;
+      return label?`<details class="choice-group" data-preserve-open><summary>${esc(label)}</summary>${list}</details>`:list;
+    }).join('');
   }
   const attrs=control.type==='number'?`type="number" min="${control.min}" max="${control.max}" step="1" inputmode="numeric"`:`type="text" maxlength="${control.max}" ${control.pattern?`pattern="${esc(control.pattern)}" inputmode="numeric"`:''}`;
   return `<form class="answer-form" data-form="answer"><input name="answer" aria-label="${esc(control.label)}" placeholder="${esc(control.label)}" autocomplete="off" ${attrs} required><button class="button primary">確認送出</button></form>`;
@@ -118,31 +133,45 @@ export function playMarkup(room) {
   const game=catalog[room.game];
   const control=s.locked||s.spectator?undefined:s.control;
   return `<section class="panel play-card ${s.signal??''}" style="--accent:${categories[game.category].color}">
-    <div class="round-top"><span class="game-chip">${game.icon} ${game.name} · ${room.multiplier}×</span>${s.hideTimer?'':clock(s.deadline,`play-${s.stage}`)}</div>
+    <div class="round-top"><span class="game-chip">${game.icon} ${game.name} · ${room.multiplier}×</span><div class="inline-actions">${btn('玩法','live-guide','secondary',`data-id="${game.id}"`)}${s.hideTimer?'':clock(s.deadline,`play-${s.stage}`)}</div></div>
     <h2>${esc(s.prompt)}</h2>${s.hint?`<p class="play-hint">${esc(s.hint)}</p>`:''}
     ${s.stimulus?`<div class="stimulus" ${s.ink?`style="--ink:${esc(s.ink)}"`:''}>${esc(s.stimulus)}${s.inkLabel?`<small class="color-label">墨色：${esc(s.inkLabel)}</small>`:''}</div>`:''}
     ${s.badges?.length?`<div class="status-pills">${s.badges.map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:''}
+    ${s.briefing?.length?`<ul class="game-briefing">${s.briefing.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
+    ${control?.type==='floor'?controlMarkup(control):''}
     ${s.board?cellMarkup(s.board,control):''}
-    ${controlMarkup(control)}
-    ${s.spectator?'<p class="seat-tag">觀戰中</p>':s.locked?'<p class="submit-status">✓ 已送出，等待下一步</p>':''}
+    ${control?.type!=='floor'?controlMarkup(control):''}
+    ${s.spectator?'<p class="seat-tag">觀戰中</p>':s.locked&&(s.submitted!==undefined||!s.feedback)?'<p class="submit-status">✓ 已送出，等待下一步</p>':''}
+    ${s.feedback&&!s.spectator?`<p class="game-feedback ${s.feedback.tone}" role="status">${esc(s.feedback.text)}</p>`:''}
     ${s.submitted!==undefined?`<p class="muted submit-progress">${s.submitted} / ${s.required} 已提交</p>`:''}
     ${s.history?.length?`<ol class="guess-list">${s.history.slice(-12).reverse().map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`:''}
   </section>`;
 }
 
-export function roundView(room,me) {
+export function roundView(room,me,{guideAnswer,pickFilter='all'}={}) {
   const game=catalog[room.game];
   if (room.phase==='selection') {
     const chooser=room.people.find(p=>p.id===room.chooser);
-    return `<section class="panel pick-card page-enter"><div class="round-top"><div><span class="eyebrow"><i></i> 第 ${room.round} 輪</span><h2>${chooser?'指定選擇':'民主選擇'}</h2></div>${clock(room.deadline,'selection')}</div>
-    <p>${chooser?`由 ${esc(chooser.name)} 選擇下一款遊戲。`:`投票決定下一輪 · ${room.votes} 票已投`}</p>
-    <div class="choice-list">${room.options.map(id=>btn(`${catalog[id].icon} ${catalog[id].name}`,'pick',room.vote===id?'primary':'choice',`data-id="${id}" ${me.spectator||(chooser&&chooser.id!==me.id)?'disabled':''}`)).join('')}</div></section>`;
+    const filters=[['all','全部'],...Object.entries(categories).filter(([key])=>room.options.some(id=>catalog[id].category===key)).map(([key,c])=>[key,c.name])];
+    return `<section class="panel pick-card page-enter"><div class="round-top"><div><span class="eyebrow"><i></i> 第 ${room.round} 輪</span><h2>${chooser?'選下一款遊戲':'投票選遊戲'}</h2></div>${clock(room.deadline,'selection')}</div>
+    <p>${chooser?`由 ${esc(chooser.name)} 選擇下一款遊戲。`:`${room.votes} 人已投票。時間到時，由最高票的遊戲勝出。`}</p>
+    ${filters.length>2?`<div class="filters" aria-label="選擇遊戲分類">${filters.map(([key,label])=>btn(label,'pick-filter',pickFilter===key?'selected-filter':'secondary',`data-id="${key}" aria-pressed="${pickFilter===key}"`)).join('')}</div>`:''}
+    <div class="choice-list pick-list">${room.options.filter(id=>pickFilter==='all'||catalog[id].category===pickFilter).map(id=>{
+      const g=catalog[id];
+      return btn(`<span class="pick-icon" aria-hidden="true">${g.icon}</span><span><strong>${g.name}</strong><small>${esc(g.description)}</small></span>`,'pick',room.vote===id?'primary':'choice',`data-id="${id}" ${me.spectator||(chooser&&chooser.id!==me.id)?'disabled':''}`);
+    }).join('')}</div></section>`;
   }
   if (room.phase==='roll') {
     return `<section class="panel spin-card page-enter" style="--accent:${categories[game.category].color}"><span class="eyebrow"><i></i> 遊戲轉盤 · ${room.multiplier}×</span><div class="wheel-wrap"><div class="wheel-marker"></div><div class="wheel"><span>✦</span></div><b>${game.icon}</b></div><h2>${game.name}</h2>${clock(room.deadline,'roll')}</section>`;
   }
   if (room.phase==='tutorial') {
-    return `<section class="panel tutorial-card page-enter" style="--accent:${categories[game.category].color}"><span class="category-icon">${game.icon}</span><div class="round-top"><div><span class="eyebrow"><i></i> ${categories[game.category].name} · ${levels[room.effectiveDifficulty]}</span><h2>${game.name}</h2></div>${clock(room.deadline,'tutorial')}</div><p>${game.description}</p><div class="status-pills"><span>回合倍率 ${room.multiplier}×</span>${room.mods.underdog?'<span>逆風翻盤：你的積分再乘 1.5×</span>':''}</div></section>`;
+    return `<section class="panel tutorial-card" style="--accent:${categories[game.category].color}">
+      <div class="round-top"><div class="tutorial-title"><span class="category-icon">${game.icon}</span><div><span class="eyebrow"><i></i> ${categories[game.category].name} · ${levels[room.effectiveDifficulty]}</span><h2>${game.name}</h2></div></div>
+        ${room.deadline?`<div class="tutorial-deadline"><small>自動開始</small>${clock(room.deadline,'tutorial')}</div>`:''}</div>
+      ${gameGuide(game.id,guideAnswer)}
+      ${phaseGate(room,'看懂了，準備開始','✓ 已確認，等待其他玩家')}
+      ${room.multiplier!==1||room.mods.underdog?`<div class="status-pills"><span>回合倍率 ${room.multiplier}×</span>${room.mods.underdog?'<span>逆風翻盤：你的積分再乘 1.5×</span>':''}</div>`:''}
+    </section>`;
   }
   if (room.phase==='countdown') {
     return `<section class="panel countdown-card page-enter"><span class="eyebrow"><i></i> 同步開始</span><h2>${game.name}</h2>${clock(room.deadline,'countdown')}<p>準備開始！</p></section>`;
