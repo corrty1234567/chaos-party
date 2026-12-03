@@ -1,5 +1,9 @@
 import { arenaModes,arenaWorld,arenaLayouts,spawnPoints } from '../../public/arena-rules.js';
 import { int,pick,shuffle } from './common.js';
+import { blocked,clip,distance,low,packetPoint,safePoint } from './arena-geometry.js';
+import { arenaEffect,collectPower,supply,tripMines,usePower } from './arena-power.js';
+import { announce,applyHazards,tickArenaEvents } from './arena-events.js';
+import { ballTarget,bombTarget,makeBall,makeBomb,objectiveFrame,passBomb,updateBall,updateBomb } from './arena-objectives.js';
 
 const {w,h,radius}=arenaWorld;
 const frameInterval=90;
@@ -7,29 +11,6 @@ const walk=256;
 const dashSpeed=760;
 const dashTime=205;
 const dashCooldown=1110;
-const low=radius+30;
-const clip=(n,min,max)=>Math.min(max,Math.max(min,n));
-const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-const randomPoint=()=>({x:int(115,w-115),y:int(100,h-100)});
-const packetPoint=p=>[Math.round(p.x),Math.round(p.y)];
-
-function blocked(layout,x,y,r=radius) {
-  return layout.walls.some(([left,top,width,height])=>{
-    const anchorX=clip(x,left,left+width),anchorY=clip(y,top,top+height);
-    return (x-anchorX)**2+(y-anchorY)**2<r*r;
-  });
-}
-
-function safePoint(s,near,spread=95) {
-  for (let i=0;i<25;i++) {
-    const p=near?{
-      x:clip(Math.round(near.x)+int(-spread,spread),low,w-low),
-      y:clip(Math.round(near.y)+int(-spread,spread),low,h-low)
-    }:randomPoint();
-    if (!blocked(s.layout,p.x,p.y,32)) return p;
-  }
-  return {x:660,y:410};
-}
 
 function sprinkle(s,count,worth=1,near,spread) {
   const batch=[];
@@ -40,42 +21,13 @@ function sprinkle(s,count,worth=1,near,spread) {
   return batch;
 }
 
-function announce(s,kind,label,now) {
-  s.alert={kind,label,seq:++s.alertCounter,until:now+1750};
+function score(s,p,amount,now) {
+  p.points+=amount*(s.doubleUntil>now?2:1);
 }
 
 function removeCrown(s,p,now) {
   if (s.crown?.holder!==p.id) return;
   Object.assign(s.crown,safePoint(s,p,54),{holder:null,shield:now+320});
-}
-
-function declareHazards(s,now) {
-  const count=s.players.length>9?6:4;
-  const centers=shuffle(s.players.filter(p=>p.online)).slice(0,count).map(p=>safePoint(s,p,83));
-  while (centers.length<count) centers.push(safePoint(s));
-  const hazardRadius={easy:75,normal:86,hard:99}[s.difficulty];
-  const warning={easy:1350,normal:1060,hard:850}[s.difficulty];
-  s.hazards=centers.map(p=>({...p,r:hazardRadius,at:now+warning,until:now+warning+370,hit:new Set()}));
-  announce(s,'meteor','地板爆破 · 離開紅圈！',now);
-}
-
-function trigger(s,now) {
-  const event=(s.eventIndex++ + s.eventOffset)%3;
-  if (event===0) declareHazards(s,now);
-  else if (event===1) {
-    if (s.kind==='arena-stars') {
-      sprinkle(s,Math.max(6,s.players.length),3);
-      announce(s,'bonus','金星雨 · 滿場金星！',now);
-    } else if (s.kind==='arena-zone') {
-      moveZone(s,now);
-    } else {
-      if (s.crown.holder) removeCrown(s,s.players.find(p=>p.id===s.crown.holder),now);
-      announce(s,'bonus','皇冠落地 · 快去搶！',now);
-    }
-  } else {
-    s.turbo=now+2000;
-    announce(s,'turbo','全員加速 · 2 秒衝刺戰！',now);
-  }
 }
 
 function moveZone(s,now) {
@@ -87,11 +39,17 @@ function moveZone(s,now) {
 }
 
 function stun(s,target,source,now) {
+  if (target.shieldUntil>now) {
+    target.shieldUntil=0;
+    arenaEffect(s,'shield',target,50,now);
+    return false;
+  }
   const length=distance(target,source)||1;
   target.stunned=now+380;
   target.pushX=(target.x-source.x)/length*480;
   target.pushY=(target.y-source.y)/length*480;
   target.dashUntil=0;
+  target.streak=0;
   if (s.kind==='arena-stars'&&target.points>0) {
     const dropped=Math.min(target.points,2);
     target.points-=dropped;
@@ -100,13 +58,19 @@ function stun(s,target,source,now) {
       star.barUntil=now+680;
     }
   }
+  return true;
 }
 
-function startDash(p,now) {
+function impact(s,target,source,now) {
+  if (stun(s,target,source,now)) removeCrown(s,target,now);
+}
+
+function startDash(s,p,now) {
   if (!p.online || now<p.nextDash || now<p.stunned) return false;
-  p.nextDash=now+dashCooldown;
+  p.nextDash=now+(s.rapid>now?360:dashCooldown);
   p.dashUntil=now+dashTime;
   p.hit.clear();
+  p.ballHit=false;
   if (p.dx || p.dy) p.angle=Math.atan2(p.dy,p.dx);
   return true;
 }
@@ -119,12 +83,20 @@ function aimBot(s,p,now) {
     target=s.stars.filter(star=>star.barred!==p.id||now>=star.barUntil).sort((a,b)=>distance(a,p)/a.worth-distance(b,p)/b.worth)[0];
   } else if (s.kind==='arena-zone') {
     target={x:s.zone.x+int(-85,85),y:s.zone.y+int(-75,75)};
+  } else if (s.bomb) {
+    target=bombTarget(s,p);
+  } else if (s.ball) {
+    target=ballTarget(s,p);
   } else if (s.crown.holder===p.id) {
     target=safePoint(s,p,240);
   } else {
     target=s.players.find(other=>other.id===s.crown.holder)??s.crown;
   }
   target??=safePoint(s,p,160);
+  if (!p.item&&s.crates.length&&int(0,5)===0) {
+    const crate=s.crates.reduce((a,b)=>distance(a,p)<distance(b,p)?a:b);
+    if (distance(crate,p)<220) target=crate;
+  }
   const danger=s.hazards.find(hazard=>hazard.at>now&&distance(hazard,p)<hazard.r+34);
   if (danger) target={x:p.x+(p.x-danger.x)*3,y:p.y+(p.y-danger.y)*3};
   let angle=Math.atan2(target.y-p.y,target.x-p.x);
@@ -135,7 +107,10 @@ function aimBot(s,p,now) {
   p.dy=Math.sin(angle);
   p.intentUntil=now+600;
   s.active.add(p.id);
-  if (danger || (distance(target,p)>155&&int(1,4)===1)) startDash(p,now);
+  const closeBall=s.ball&&distance(s.ball,p)<126&&target===s.ball;
+  const closeTag=s.bomb?.holder===p.id&&distance(target,p)<146;
+  if (danger||closeBall||closeTag||(distance(target,p)>155&&int(1,4)===1)) startDash(s,p,now);
+  if (p.item&&(danger||int(1,6)===1)) usePower(s,p,now,impact);
 }
 
 function movePlayer(s,p,seconds,now) {
@@ -143,8 +118,9 @@ function movePlayer(s,p,seconds,now) {
   const dashing=p.dashUntil>now && now>=p.stunned;
   if (moving&&(p.dx||p.dy)&&!dashing) p.angle=Math.atan2(p.dy,p.dx);
   const turbo=s.turbo>now?1.36:1;
-  const vx=dashing?Math.cos(p.angle)*dashSpeed:moving?p.dx*walk*turbo:p.pushX;
-  const vy=dashing?Math.sin(p.angle)*dashSpeed:moving?p.dy*walk*turbo:p.pushY;
+  const wind=s.wind?.until>now?s.wind:{x:0,y:0};
+  const vx=(dashing?Math.cos(p.angle)*dashSpeed:moving?p.dx*walk*turbo:p.pushX)+wind.x;
+  const vy=(dashing?Math.sin(p.angle)*dashSpeed:moving?p.dy*walk*turbo:p.pushY)+wind.y;
   const x=clip(p.x+vx*seconds,low,w-low), y=clip(p.y+vy*seconds,low,h-low);
   if (!blocked(s.layout,x,p.y)) p.x=x;
   if (!blocked(s.layout,p.x,y)) p.y=y;
@@ -158,32 +134,29 @@ function collisions(s,online,now) {
     for (const target of online) {
       if (target===attacker || attacker.hit.has(target.id) || distance(attacker,target)>radius*2.1) continue;
       attacker.hit.add(target.id);
-      stun(s,target,attacker,now);
+      if (!stun(s,target,attacker,now)) continue;
       attacker.bumps++;
       if (s.crown?.holder===target.id && now>=s.crown.shield) {
         s.crown.holder=attacker.id;
         s.crown.shield=now+520;
       }
+      passBomb(s,attacker,target,now,score);
     }
   }
-  for (const hazard of s.hazards) {
-    if (now<hazard.at||now>=hazard.until) continue;
-    for (const player of online) if (!hazard.hit.has(player.id)&&distance(player,hazard)<hazard.r) {
-      hazard.hit.add(player.id);
-      stun(s,player,hazard,now);
-      removeCrown(s,player,now);
-    }
-  }
+  applyHazards(s,online,now,impact);
+  tripMines(s,online,now,impact);
 }
 
 function awardsForTick(s,online,seconds,now) {
   const playing=online.filter(p=>s.active.has(p.id));
   if (s.kind==='arena-stars') {
     s.stars=s.stars.filter(star=>{
-      const candidates=playing.filter(p=>(star.barred!==p.id||now>=star.barUntil)&&distance(star,p)<radius+13);
+      const candidates=playing.filter(p=>(star.barred!==p.id||now>=star.barUntil)&&distance(star,p)<(p.magnetUntil>now?104:radius+13));
       if (!candidates.length) return true;
       const winner=candidates.reduce((closest,p)=>distance(star,p)<distance(star,closest)?p:closest);
-      winner.points+=star.worth;
+      winner.streak=now<=winner.streakUntil?winner.streak+1:1;
+      winner.streakUntil=now+1750;
+      score(s,winner,star.worth+(winner.streak%3===0?2:0),now);
       return false;
     });
     if (s.stars.length<Math.max(14,online.length*2) && now>=s.nextStar) {
@@ -196,26 +169,35 @@ function awardsForTick(s,online,seconds,now) {
       if (contenders.length) Object.assign(s.crown,{holder:contenders[0].id,shield:now+550});
     }
     const wearer=playing.find(p=>p.id===s.crown.holder);
-    if (wearer) wearer.points+=seconds*3;
-  } else {
+    if (wearer) score(s,wearer,seconds*3,now);
+  } else if (s.zone) {
     const inZone=playing.filter(p=>distance(p,s.zone)<s.zone.r);
     for (const p of inZone) {
-      p.points+=seconds*(inZone.length===1?4:2);
+      score(s,p,seconds*(inZone.length===1?4:2),now);
     }
   }
 }
 
 function snapshot(s) {
+  const index=id=>s.players.findIndex(p=>p.id===id);
+  const active=s.lastTick;
   return {time:s.lastTick, players:s.players.map(p=>[
     ...packetPoint(p), Math.round(p.angle*100),Math.floor(p.points*10)/10,
-    (p.dashUntil>s.lastTick?1:0)|(p.stunned>s.lastTick?2:0)|(p.online?4:0),
-    Math.max(0,p.nextDash-s.lastTick),p.bumps
+    (p.dashUntil>active?1:0)|(p.stunned>active?2:0)|(p.online?4:0)|(p.shieldUntil>active?8:0)|(p.magnetUntil>active?16:0),
+    Math.max(0,p.nextDash-active),p.bumps,p.item,p.itemUses,p.streakUntil>active?p.streak:0
   ]),
     stars:s.stars.map(p=>[p.id,...packetPoint(p),p.worth]),
-    crown:s.crown?[...packetPoint(s.crown),s.players.findIndex(p=>p.id===s.crown.holder)]:null,
+    crown:s.crown?[...packetPoint(s.crown),index(s.crown.holder)]:null,
     zone:s.zone?[...packetPoint(s.zone),s.zone.r]:null,
     hazards:s.hazards.map(p=>[...packetPoint(p),p.r,p.at,p.until]),
-    alert:s.alert,turbo:s.turbo
+    crates:s.crates.map(p=>[p.id,...packetPoint(p),p.power]),
+    mines:s.mines.map(p=>[...packetPoint(p),p.at]),
+    effects:s.effects.map(p=>[p.kind,...packetPoint(p),p.r,p.until,p.id]),
+    storm:s.storm&&s.storm.until>active?[...packetPoint(s.storm),s.storm.r,s.storm.at,s.storm.until]:null,
+    sweep:s.sweep&&s.sweep.until>active?[s.sweep.vertical,s.sweep.direction,s.sweep.at,s.sweep.until]:null,
+    wind:s.wind&&s.wind.until>active?[s.wind.x,s.wind.y,s.wind.until]:null,
+    alert:s.alert,turbo:s.turbo,rapid:s.rapid,double:s.doubleUntil,finalRush:s.finalRush,
+    ...objectiveFrame(s,index)
   };
 }
 
@@ -228,21 +210,27 @@ function game(meta) {
       const players=ctx.players.map((p,i)=>{
         const [x,y]=seats[i];
         const position=blocked(layout,x,y)?safePoint({layout},{x,y},56):{x,y};
-        return {id:p.id,bot:p.bot,online:p.online,...position,angle:Math.atan2(410-position.y,660-position.x),
-          dx:0,dy:0,intentUntil:0,pushX:0,pushY:0,dashUntil:0,nextDash:0,stunned:0,botAt:ctx.start,points:0,bumps:0,hit:new Set()};
+        return {id:p.id,name:p.name,bot:p.bot,online:p.online,...position,angle:Math.atan2(410-position.y,660-position.x),
+          dx:0,dy:0,intentUntil:0,pushX:0,pushY:0,dashUntil:0,nextDash:0,stunned:0,botAt:ctx.start,points:0,bumps:0,hit:new Set(),
+          item:'',itemUses:0,shieldUntil:0,magnetUntil:0,streak:0,streakUntil:0,ballHit:false};
       });
-      const s={players,kind:meta.id,difficulty:ctx.difficulty,start:ctx.start,end:ctx.end,lastTick:ctx.start,nextFrame:0,nextStar:0,nextEvent:ctx.start+3600,
-        eventIndex:0,eventOffset:int(0,2),alertCounter:0,starCounter:0,stars:[],hazards:[],turbo:0,
+      const s={players,kind:meta.id,difficulty:ctx.difficulty,start:ctx.start,end:ctx.end,lastTick:ctx.start,nextFrame:0,nextStar:0,nextEvent:ctx.start+2800,
+        alertCounter:0,starCounter:0,stars:[],hazards:[],turbo:0,rapid:0,doubleUntil:0,eventDeck:[],eventHistory:[],lastEvent:null,
+        crates:[],mines:[],effects:[],crateId:0,effectId:0,nextSupply:ctx.start+2600,powerDeck:[],
+        itemsEnabled:ctx.items!==false,chaosEnabled:ctx.chaos!==false,final:Boolean(ctx.final),finalRush:false,
         layoutIndex,layout,active:new Set(),done:false,alert:null};
       if (meta.id==='arena-stars') {
         sprinkle(s,17+players.length*2);
         sprinkle(s,3,3);
       }
       if (meta.id==='arena-crown') s.crown={x:660,y:410,holder:null,shield:0};
+      if (meta.id==='arena-bomb') s.bomb=makeBomb(players,ctx.start);
+      if (meta.id==='arena-ball') s.ball=makeBall(ctx.start);
       if (meta.id==='arena-zone') {
         s.zone={x:660,y:410,r:128};
         s.nextZone=ctx.start+6800;
       }
+      supply(s,Math.max(4,Math.ceil(players.length*.53)),ctx.start);
       return s;
     },
     view(s,id) {
@@ -251,23 +239,22 @@ function game(meta) {
     input(s,id,value,ctx,adjusted,stage) {
       const p=s.players.find(p=>p.id===id);
       if (stage!==0||!p?.online||!value||!Number.isInteger(value.x)||!Number.isInteger(value.y)||
-          Math.abs(value.x)>100||Math.abs(value.y)>100||typeof value.dash!=='boolean') return false;
+          Math.abs(value.x)>100||Math.abs(value.y)>100||typeof value.dash!=='boolean'||
+          (value.item!==undefined&&typeof value.item!=='boolean')) return false;
       const norm=Math.max(100,Math.hypot(value.x,value.y));
       p.dx=value.x/norm;
       p.dy=value.y/norm;
       p.intentUntil=s.now+480;
       if (p.dx||p.dy) s.active.add(id);
-      if (value.dash&&startDash(p,s.now)) s.active.add(id);
+      if (value.dash&&startDash(s,p,s.now)) s.active.add(id);
+      if (value.item&&usePower(s,p,s.now,impact)) s.active.add(id);
       return true;
     },
     tick(s,ctx,receivedAt) {
       const now=Math.min(receivedAt,s.end);
       const seconds=Math.max(0,Math.min(.07,(now-s.lastTick)/1000));
       s.lastTick=now;
-      if (now>=s.nextEvent&&now<s.end) {
-        trigger(s,now);
-        s.nextEvent=now+5600;
-      }
+      tickArenaEvents(s,now,{sprinkle,moveZone,removeCrown});
       if (s.nextZone&&now>=s.nextZone&&now<s.end) moveZone(s,now);
       const online=s.players.filter(p=>p.online);
       for (const p of online) {
@@ -276,7 +263,11 @@ function game(meta) {
       }
       collisions(s,online,now);
       awardsForTick(s,online,seconds,now);
+      collectPower(s,online,now);
+      updateBomb(s,online,now,impact,score);
+      updateBall(s,online,seconds,now,score,announce);
       s.hazards=s.hazards.filter(p=>p.until>now);
+      s.effects=s.effects.filter(p=>p.until>now);
       s.done=now>=s.end;
       if (now<s.nextFrame&&!s.done) return false;
       s.nextFrame=now+frameInterval;
@@ -287,7 +278,8 @@ function game(meta) {
       const scores=Object.fromEntries(s.players.map(p=>[p.id,Math.floor(p.points*10)/10]));
       const stats=Object.fromEntries(s.players.map(p=>[p.id,{}]));
       const top=s.players.reduce((best,p)=>p.bumps>best.bumps?p:best);
-      const notes=[`場地：${s.layout.name}。最多成功衝撞 ${top.bumps} 次。`];
+      const uses=s.players.reduce((sum,p)=>sum+p.itemUses,0);
+      const notes=[`場地：${s.layout.name}。最多成功衝撞 ${top.bumps} 次。`,`本輪觸發 ${s.eventHistory.length} 次突發事件，使用 ${uses} 次場上道具。`];
       return {scores,stats,active:s.active,notes};
     },
     disconnect(s,id) {
@@ -305,6 +297,9 @@ function game(meta) {
     cleanup(s) {
       s.hazards.length=0;
       s.stars.length=0;
+      s.crates.length=0;
+      s.mines.length=0;
+      s.effects.length=0;
     }
   };
 }

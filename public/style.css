@@ -70,11 +70,9 @@ p { color:var(--muted); line-height:1.6; }
 .create-main span { font-size:1.16rem; }
 .join-block { border-top:1px solid var(--edge); padding-top:4px; }
 .join-block .field-label { margin:6px 0; }
-.join-block.invite-found .join-inline input { border-color:#8266dc; background:#fbf8ff; }
 .join-inline { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px; }
 .join-button { min-width:66px; background:#ede6ff; border-color:#d2c1fb; color:var(--purple-dark); }
 .join-button:hover { background:#e1d5ff; }
-.invite-note { margin-top:3px; font-size:.85rem; }
 .spectate { margin-top:3px; font-size:.85rem; }
 .page-heading { display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:end; margin-bottom:13px; }
 .game-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }

@@ -1,6 +1,6 @@
 import { websocket } from './config.js';
 import { catalog,avatars,colors,items } from './catalog.js';
-import { esc,btn,home,catalogMarkup,profileForm,settingsForm,personalSettings,statusText,gameGuide } from './layout.js';
+import { esc,btn,home,invitePage,catalogMarkup,profileForm,settingsForm,personalSettings,statusText,gameGuide } from './layout.js';
 import { roomHeader,roster,chat,renderBoardRanking,itemsPanel,roundView,finalView } from './game-view.js';
 import { guideFor } from './guides.js';
 import { audioPrefs,unlockAudio,setSoundScene,sound } from './audio.js';
@@ -16,11 +16,19 @@ const notes=new Map();
 let profile=read(localStorage,'chaos-profile',{name:'',avatar:avatars[0],color:colors[0]});
 let prefs={volume:55,mute:false,music:true,sfx:true,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,colorblind:false,...read(localStorage,'chaos-prefs',{})};
 let history=read(localStorage,'chaos-history',[]);
+const inviteParam=new URL(location.href).searchParams.get('room');
+const inviteCode=/^\d{6}$/.test(inviteParam??'')?inviteParam:'';
 let session=read(sessionStorage,'chaos-session',null);
+let previousSession=null;
+if (inviteParam!==null&&session&&session.code!==inviteCode) {
+  previousSession=session;
+  session=null;
+}
 let room;
-let view='home';
+let view=inviteParam===null?'home':'invite';
 let filter='all';
-let code=new URL(location.href).searchParams.get('room')?.replace(/\D/g,'').slice(0,6)??'';
+let code='';
+let inviteError='';
 let connection='connecting';
 let socket;
 let retry=0;
@@ -40,6 +48,7 @@ let profileScope='room';
 let modalGuide;
 let guideAnswer;
 let pickFilter='all';
+let lobbyChatOpen=matchMedia('(min-width: 900px)').matches;
 let deferredEntry;
 let pingMarker=0;
 let joinPending=false;
@@ -56,19 +65,34 @@ function read(storage,key,fallback) {
   try { return JSON.parse(storage.getItem(key))??fallback; } catch { return fallback; }
 }
 function write(storage,key,value) { try { storage.setItem(key,JSON.stringify(value)); } catch { /* settings may be unavailable */ } }
-function exitSession() {
-  session=null;
-  room=null;
-  phaseKey='';
-  try { sessionStorage.removeItem('chaos-session'); } catch { /* storage may be unavailable */ }
+function clearInviteLink() {
   const invite=new URL(location.href);
   if (invite.searchParams.has('room')) {
     invite.searchParams.delete('room');
     window.history.replaceState(null,'',invite);
   }
+}
+function cancelInvite() {
+  clearInviteLink();
+  inviteError='';
+  if (previousSession) {
+    session=previousSession;
+    previousSession=null;
+  }
+  if (session) {
+    setView('room');
+    send('resume',{code:session.code,token:session.token},false);
+  } else setView('home');
+}
+function exitSession(keepInvite=false) {
+  session=null;
+  room=null;
+  phaseKey='';
+  try { sessionStorage.removeItem('chaos-session'); } catch { /* storage may be unavailable */ }
+  if (!keepInvite) clearInviteLink();
   code='';
   if (dialog.open) dialog.close();
-  setView('home');
+  setView(keepInvite?'invite':'home');
 }
 function notice(message) {
   if (!message) return;
@@ -101,6 +125,8 @@ function connect() {
     }
     if (m.type==='session') {
       joinPending=false;
+      previousSession=null;
+      inviteError='';
       session={code:m.code,token:m.token,id:m.id};
       write(sessionStorage,'chaos-session',session);
       if (dialog.open) dialog.close();
@@ -161,8 +187,11 @@ function connect() {
     if (m.type==='error') {
       joinPending=false;
       sound('error');
-      if (m.code==='SESSION_EXPIRED') exitSession();
-      notice(m.message);
+      if (m.code==='SESSION_EXPIRED') exitSession(view==='invite');
+      if (view==='invite') {
+        inviteError=m.message;
+        render();
+      } else notice(m.message);
       notes.delete(m.request);
       return;
     }
@@ -200,6 +229,7 @@ function send(type,details={},feedback=true,handler) {
 }
 function updateConnection(status) {
   connection=status;
+  if (view==='invite') {render();return;}
   const label=document.querySelector('#connection-text');
   if (label) {
     label.textContent=statusText(status);
@@ -241,10 +271,8 @@ function patch(element,markup) {
 function setView(next,scroll=true) {
   if (view!==next) {
     arenaStage.controls.reset();
-    if (view==='home') {
-      formProfile();
-      code=main.querySelector('[name="code"]')?.value??code;
-    }
+    if (view==='home'||view==='invite') formProfile();
+    if (view==='home') code=main.querySelector('[name="code"]')?.value??code;
     view=next;
     if (scroll) window.scrollTo({top:0,behavior:'instant'});
   }
@@ -260,16 +288,19 @@ function updateSoundScene() {
 function render() {
   const arenaRoomActive=view==='room'&&room?.settings.mode==='arena';
   document.body.classList.toggle('arcade-home',view==='home');
+  document.body.classList.toggle('arcade-invite',view==='invite');
   document.body.classList.toggle('arena-room-active',arenaRoomActive);
+  document.body.classList.toggle('arena-lobby-active',arenaRoomActive&&room.phase==='lobby');
   document.body.classList.toggle('arena-playing',arenaRoomActive&&room.phase==='play');
   document.body.classList.toggle('classic-playing',view==='room'&&!arenaRoomActive&&room?.phase==='play');
-  arenaStage.sync(arenaRoomActive?room:null,profile);
+  arenaStage.sync(arenaRoomActive?room:null,session?.id);
   document.querySelectorAll('.nav-link').forEach(b=>{
     const selected=b.dataset.action===(view==='room'?'home':view);
     b.classList.toggle('selected',selected);
     if (selected) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   });
   if (view==='home') return patch(main,home(profile,code,connection,Boolean(session)));
+  if (view==='invite') return patch(main,invitePage(profile,inviteCode,{status:connection,pending:joinPending,error:inviteError,resuming:Boolean(session),canReturn:Boolean(previousSession||session)}));
   if (view==='catalog') return patch(main,catalogMarkup(filter));
   if (view==='history') return patch(main,historyMarkup());
   if (!room||!session) return patch(main,'<section class="panel empty-state"><h1>正在進入房間…</h1><p>請稍候。</p></section>');
@@ -277,7 +308,7 @@ function render() {
   if (!me) return;
   if (arenaRoomActive) {
     const status=connection==='open'?'':'<p class="reconnect-banner arena-reconnect">連線中斷，正在重新加入競技場…</p>';
-    patch(main,status+arenaRoom(room,me));
+    patch(main,status+arenaRoom(room,me,lobbyChatOpen));
     arenaStage.updateHud();
     updateClocks();
     return;
@@ -303,7 +334,7 @@ function historyMarkup() {
 
 function formProfile() {
   const nickname=main.querySelector('[name="nickname"]');
-  if (view==='home'&&nickname) {
+  if (['home','invite'].includes(view)&&nickname) {
     profile.name=nickname.value.trim();
     write(localStorage,'chaos-profile',profile);
   }
@@ -314,6 +345,12 @@ function starting(type,details={}) {
   if (joinPending) return;
   const local=formProfile();
   if (!local.name || [...local.name].length>18) {
+    if (view==='invite') {
+      inviteError='請輸入 1～18 字的暱稱。';
+      render();
+      main.querySelector('[name="nickname"]')?.focus();
+      return;
+    }
     if (view!=='home'||dialog.open) {
       deferredEntry={type,details};
       show('先取個暱稱',`<form data-form="entry-name"><label class="field-label" for="entry-name">玩家暱稱</label><input id="entry-name" name="nickname" maxlength="36" required value="${esc(local.name)}"><button class="button primary wide dialog-action">繼續練習</button></form>`);
@@ -330,6 +367,10 @@ function starting(type,details={}) {
     return;
   }
   joinPending=send(type,{...local,...details});
+  if (view==='invite'&&joinPending) {
+    inviteError='';
+    render();
+  }
 }
 function show(title,markup,wide=false) {
   arenaStage.controls.reset();
@@ -341,7 +382,7 @@ function show(title,markup,wide=false) {
 function showGameGuide(id,live=false,answer) {
   const arena=arenaModes[id];
   if (arena) {
-    show(arena.name,`${arenaGuide(arena)}${live?'':btn('和 AI 試玩','practice','primary dialog-action',`data-id="${id}"`)}`,true);
+    show(arena.name,`${arenaGuide(arena,room?.settings.items??true)}${live?'':btn('和 AI 試玩','practice','primary dialog-action',`data-id="${id}"`)}`,true);
     modalGuide={id,live};
     return;
   }
@@ -475,12 +516,16 @@ document.addEventListener('click',event=>{
     case 'sound': prefs.mute=!prefs.mute; applyPrefs(); if (!prefs.mute) sound('press'); break;
     case 'create': starting('create'); break;
     case 'practice': starting('practice',{game:id}); break;
-    case 'arena-dash': if (event.detail===0) arenaStage.controls.emit(true); break;
+    case 'cancel-invite': cancelInvite(); break;
+    case 'spectate-invite': starting('join',{code:inviteCode,spectator:true}); break;
+    case 'arena-dash': if (event.detail===0) arenaStage.controls.emit({dash:true}); break;
+    case 'arena-item': if (event.detail===0) arenaStage.controls.emit({item:true}); break;
     case 'arena-menu':
-      show('競技場選單',`<div class="inline-actions">${btn('房間聊天室','arena-chat')}${btn('玩家名單','arena-roster')}${btn('遊戲設定','settings')}${btn('全螢幕','fullscreen')}${btn('離開房間','leave','danger')}</div>`);
+      show('競技場選單',`<div class="inline-actions">${btn('房間聊天室','arena-chat')}${btn('玩家名單','arena-roster')}${room.practice?'':btn('複製邀請連結','copy')}${btn('遊戲設定','settings')}${btn('全螢幕','fullscreen')}${btn('離開房間','leave','danger')}</div>`);
       break;
     case 'arena-chat': show('房間聊天室',`<div data-room-chat>${chat(room)}</div>`); break;
     case 'arena-roster': show('玩家名單',roster(room,session.id)); break;
+    case 'lobby-chat-toggle': lobbyChatOpen=!lobbyChatOpen; render(); break;
     case 'spectate': starting('join',{code:main.querySelector('[name="code"]')?.value.trim(),spectator:true}); break;
     case 'home-profile':
       profileScope='home';
@@ -488,7 +533,15 @@ document.addEventListener('click',event=>{
       show('你的角色',profileForm(modalProfile,profileScope));
       break;
     case 'avatar': case 'color': {
-      modalProfile[action]=(action==='avatar'?avatars:colors)[Number(index)];
+      const choice=(action==='avatar'?avatars:colors)[Number(index)];
+      if (!button.closest('dialog')) {
+        const local=formProfile();
+        local[action]=choice;
+        write(localStorage,'chaos-profile',local);
+        render();
+        break;
+      }
+      modalProfile[action]=choice;
       modalProfile.name=dialog.querySelector('[name="nickname"]').value;
       dialog.querySelector('.identity').outerHTML=profileForm(modalProfile,profileScope);
       dialog.querySelector(`[data-action="${action}"][data-index="${index}"]`).focus({preventScroll:true});
@@ -583,6 +636,7 @@ document.addEventListener('submit',event=>{
     starting(type,details);
   }
   if (kind==='join') { code=String(data.get('code')).trim();starting('join',{code}); }
+  if (kind==='invite') starting('join',{code:inviteCode});
   if (kind==='chat') {
     const field=form.elements.message;
     const text=field.value.trim();
@@ -603,7 +657,7 @@ document.addEventListener('submit',event=>{
 });
 document.addEventListener('change',event=>{
   const field=event.target;
-  if (field.name==='nickname'&&view==='home'&&!dialog.open) formProfile();
+  if (field.name==='nickname'&&['home','invite'].includes(view)&&!dialog.open) formProfile();
   if (field.name==='rounds') field.form.querySelector('.custom-rounds').hidden=field.value!=='custom';
   if (field.name==='mode'&&field.form?.dataset.form==='rules') field.form.querySelector('[data-classic-field]').hidden=field.value!=='classic';
   if (field.closest('.personal-settings')&&field.type==='checkbox') { prefs[field.name]=field.checked; applyPrefs(); }

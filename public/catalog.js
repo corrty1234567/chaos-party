@@ -39,7 +39,7 @@ export const catalog = Object.fromEntries(entries.map(([id,name,category,icon,se
   [id, { id,name,category,icon,seconds,description,min:2,max:16,difficulties:['easy','normal','hard'] }]
 ));
 
-export const defaults = { mode:'arena', max:16, rounds:3, category:'all', selection:'random', chaos:true, items:true, difficulty:'normal', multiplier:'fixed', pace:'standard', ai:true };
+export const defaults = { mode:'arena', max:16, rounds:7, category:'all', selection:'random', chaos:true, items:true, difficulty:'normal', multiplier:'rising', pace:'standard', ai:true };
 export const avatars = ['😈','👾','🤖','👻','🦊','🐸','🐱','🐼','🐙','💀','🦄','🦖'];
 export const colors = ['#bc8aff','#fb79ce','#edff80','#70e7ff','#77f1b2','#ff986a','#6d8eff','#ff758e'];
 export const reactions = ['😂','🔥','💀','👏','😱','🎉','😈','💚'];

@@ -7,7 +7,7 @@ import { int,pick,shuffle } from './games/common.js';
 import { board,rankRound,awards } from './results.js';
 
 const phases={selection:23000,roll:2400,tutorial:42000,countdown:3000,result:20000};
-const arenaPhases={selection:16000,roll:850,tutorial:17000,countdown:3000,result:9000};
+const arenaPhases={selection:16000,roll:850,tutorial:17000,countdown:3000,result:8000};
 const games={...classicGames,...arenaGames};
 const pace={fast:.78,standard:1,relaxed:1.16};
 const difficulties=['easy','normal','hard'];
@@ -84,8 +84,9 @@ export class Rooms {
       if (type==='create'&&message.mode==='classic') room.settings.mode='classic';
       this.rooms.set(roomCode,room);
       if (room.practice) {
-        room.settings={...room.settings,max:4,rounds:message.game?1:3,chaos:false,items:false};
+        room.settings={...room.settings,max:4,rounds:message.game?1:3,multiplier:'fixed'};
         if (message.game && classicGames[message.game]) room.settings.mode='classic';
+        if (room.settings.mode==='classic') Object.assign(room.settings,{chaos:false,items:false});
         room.practiceGame=message.game;
         this.addBot(room,now);
         this.addBot(room,now);
@@ -312,6 +313,7 @@ export class Rooms {
     room.final=null;
     room.lastTrivia=null;
     room.categoryCount={};
+    room.learnedArenas=new Set();
     room.arenaLayout=int(0,arenaLayouts.length-1);
     room.lastArenaFrame=null;
     room.usedGames.clear();
@@ -331,6 +333,10 @@ export class Rooms {
     room.round++;
     room.mods=room.next;
     room.next={};
+    if (room.settings.mode==='arena'&&room.usedGames.size>=Object.keys(arenaGames).length) {
+      room.usedGames.clear();
+      room.usedGames.add(room.game);
+    }
     room.options=shuffle(this.options(room));
     const mode=room.mods.chooser?'manual':room.mods.vote?'vote':room.settings.selection;
     if (room.practiceGame || mode==='random') return this.roll(room,room.practiceGame??this.randomGame(room),now);
@@ -341,7 +347,12 @@ export class Rooms {
   }
 
   randomGame(room) {
-    if (room.settings.mode==='arena') return room.round===1?'arena-stars':room.options[0];
+    if (room.settings.mode==='arena') {
+      const left=room.settings.rounds-room.round;
+      if ((room.round===1||left===0)&&room.options.includes('arena-stars')) return 'arena-stars';
+      if (left===1&&room.settings.rounds>5) return room.options.find(id=>id!=='arena-stars')??room.options[0];
+      return room.options[0];
+    }
     if (room.settings.category!=='all') return room.options[0];
     const openers=new Set(['stars','rush','shapes','minority','roulette']);
     const options=room.round===1?room.options.filter(id=>openers.has(id)&&(id!=='minority'||room.match.length>2)):room.options;
@@ -361,7 +372,8 @@ export class Rooms {
 
   ms(room,phase) {
     const timings=room.settings.mode==='arena'?arenaPhases:phases;
-    return Math.round(timings[phase]*pace[room.settings.pace]*this.scale);
+    const delay=phase==='tutorial'&&room.settings.mode==='arena'&&room.learnedArenas.has(room.game)?8500:timings[phase];
+    return Math.round(delay*pace[room.settings.pace]*this.scale);
   }
 
   beginPause(room,phase,now) {
@@ -393,6 +405,7 @@ export class Rooms {
     room.phase='play';
     room.usedGames.add(room.game);
     const game=games[room.game];
+    if (game.arena) room.learnedArenas.add(room.game);
     room.categoryCount[game.category]=(room.categoryCount[game.category]??0)+1;
     const level=room.mods.hard?Math.min(2,difficulties.indexOf(room.settings.difficulty)+1):difficulties.indexOf(room.settings.difficulty);
     const seconds=Math.min(90,Math.max(15,game.seconds*pace[room.settings.pace]*[1.1,1,.9][level]));
@@ -400,6 +413,7 @@ export class Rooms {
     room.context={
       players:room.match,start:now,end:room.deadline,difficulty:difficulties[level],lastTrivia:room.lastTrivia,
       arenaLayout:(room.arenaLayout+room.round-1)%arenaLayouts.length,
+      items:room.settings.items,chaos:room.settings.chaos,final:room.round===room.settings.rounds,
       rememberTrivia:question=>{room.lastTrivia=question;},
       hasEffect:(id,e)=>room.match.find(p=>p.id===id).effects.some(x=>x.id===e&&x.round>=room.round),
       blockSwap:id=>this.block(room.match.find(p=>p.id===id),['lock','shield'],room.round)

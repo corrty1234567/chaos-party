@@ -39,7 +39,8 @@ test('競技場拒絕超範圍輸入，碰撞由伺服器扣分、掉星及限�
   assert.equal(a.nextDash,cooldown);
 });
 
-test('三種競技場都會產生伺服器事件、記錄操作並正常結算',()=>{
+test('五種競技場都會產生伺服器事件、記錄操作並正常結算',()=>{
+  assert.equal(Object.keys(arenaGames).length,5);
   for (const game of Object.values(arenaGames)) {
     const ctx={...context(game,16,'hard'),arenaLayout:2};
     ctx.players.forEach(p=>{p.online=true;p.bot=true;});
@@ -52,6 +53,124 @@ test('三種競技場都會產生伺服器事件、記錄操作並正常結算',
     assert.ok(Object.values(game.result(s).scores).some(points=>points>0));
     game.cleanup(s);
   }
+});
+
+test('競技場道具可撿取和施放，護盾只擋一次並拒絕重複施放',()=>{
+  const game=arenaGames['arena-stars'];
+  const ctx={...context(game,2),chaos:false};
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  const [a,b]=s.players;
+  Object.assign(a,{x:585,y:410,angle:0});
+  Object.assign(b,{x:636,y:410,angle:Math.PI});
+  s.crates=[{id:50,x:585,y:410,power:'shield',until:start+5000}];
+  s.now=start;
+  assert.equal(game.input(s,a.id,{x:1,y:0,dash:false,item:'盾'},ctx,start,0),false);
+  game.input(s,a.id,{x:1,y:0,dash:false},ctx,start,0);
+  game.tick(s,ctx,start+40);
+  assert.equal(game.frame(s).players[0][7],'shield');
+  s.now=start+40;
+  game.input(s,a.id,{x:0,y:0,dash:false,item:true},ctx,s.now,0);
+  game.input(s,a.id,{x:0,y:0,dash:false,item:true},ctx,s.now,0);
+  assert.equal(a.itemUses,1);
+  game.input(s,b.id,{x:-100,y:0,dash:true},ctx,s.now,0);
+  game.tick(s,ctx,start+80);
+  assert.equal(a.shieldUntil,0);
+  assert.equal(a.stunned,0);
+  assert.equal(b.bumps,0);
+  assert.ok(game.frame(s).effects.some(([kind])=>kind==='shield'));
+});
+
+test('瞬移、衝擊波、磁鐵與彈跳地雷都會改變伺服器場地',()=>{
+  const game=arenaGames['arena-stars'];
+  const ctx={...context(game,2),chaos:false};
+  ctx.players.forEach(p=>{p.online=true;});
+  function run(power) {
+    const s=game.init(ctx);
+    const [a,b]=s.players;
+    Object.assign(a,{x:585,y:410,angle:0,item:power});
+    Object.assign(b,{x:655,y:410,points:4});
+    s.stars=[];
+    s.nextStar=Infinity;
+    s.now=start;
+    game.input(s,a.id,{x:0,y:0,dash:false,item:true},ctx,start,0);
+    return {s,a,b};
+  }
+  const blink=run('blink');
+  assert.ok(blink.a.x>=700);
+  const shock=run('shock');
+  assert.ok(shock.b.stunned>start);
+  assert.equal(shock.b.points,2);
+  const magnet=run('magnet');
+  magnet.s.stars=[{id:91,x:520,y:410,worth:3}];
+  game.tick(magnet.s,ctx,start+40);
+  assert.equal(magnet.a.points,3);
+  const mine=run('mine');
+  mine.b.x=608;
+  game.tick(mine.s,ctx,start+40);
+  assert.equal(mine.b.stunned,0);
+  game.tick(mine.s,ctx,start+720);
+  assert.ok(mine.b.stunned>start+720);
+  assert.equal(mine.a.stunned,0);
+});
+
+test('亂鬥事件輪抽九種，決勝加速與開關由伺服器控制',()=>{
+  const game=arenaGames['arena-stars'];
+  const ctx={...context(game,2),end:start+100000};
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  for (let i=0;i<10;i++) game.tick(s,ctx,s.nextEvent);
+  assert.equal(new Set(s.eventHistory.slice(0,9)).size,9);
+  assert.notEqual(s.eventHistory[8],s.eventHistory[9]);
+  const finals=game.init({...ctx,final:true});
+  game.tick(finals,ctx,finals.end-10000);
+  assert.equal(finals.finalRush,true);
+  assert.equal(finals.rapid,finals.end);
+  const calm=game.init({...ctx,chaos:false,items:false,final:true});
+  game.tick(calm,ctx,calm.end-10000);
+  assert.equal(calm.finalRush,false);
+  assert.equal(calm.eventHistory.length,0);
+  assert.equal(game.frame(calm).crates.length,0);
+});
+
+test('爆彈可衝刺傳走，倒數到期時安全玩家得分',()=>{
+  const game=arenaGames['arena-bomb'];
+  const ctx={...context(game,2),chaos:false,items:false};
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  const [a,b]=s.players;
+  Object.assign(a,{x:580,y:410,angle:0});
+  Object.assign(b,{x:631,y:410});
+  Object.assign(s.bomb,{holder:a.id,changed:start-1000,until:start+2500});
+  s.now=start;
+  game.input(s,a.id,{x:100,y:0,dash:true},ctx,start,0);
+  game.tick(s,ctx,start+40);
+  assert.equal(s.bomb.holder,b.id);
+  assert.equal(a.points,2);
+  game.tick(s,ctx,start+2500);
+  assert.equal(s.bomb.blasts,1);
+  assert.equal(a.points,7);
+  assert.ok(b.stunned>start+2500);
+});
+
+test('彈珠必須從衝刺取得碰撞歸屬，進球後加分並切換球門',()=>{
+  const game=arenaGames['arena-ball'];
+  const ctx={...context(game,2),chaos:false,items:false};
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  const [a,b]=s.players;
+  Object.assign(a,{x:610,y:410,angle:0});
+  Object.assign(b,{x:866,y:410});
+  s.now=start;
+  game.input(s,a.id,{x:100,y:0,dash:true},ctx,start,0);
+  game.tick(s,ctx,start+40);
+  assert.equal(s.ball.touched,a.id);
+  const goal=s.ball.goal;
+  Object.assign(s.ball,{x:goal.x,y:goal.y,vx:0,vy:0});
+  game.tick(s,ctx,start+80);
+  assert.equal(a.points,12);
+  assert.equal(s.ball.goals,1);
+  assert.notEqual(s.ball.goal,goal);
 });
 
 test('皇冠可用衝刺奪取，離線時隨角色掉落',()=>{

@@ -12,19 +12,19 @@ export function roomHeader(room,me) {
   <div class="room-head-actions">${room.practice?'':btn(`<span class="room-code">${room.code}</span> <small>複製邀請</small>`,'copy','secondary code-button')}${btn('離開房間','leave','secondary')}${me?.spectator?'<span class="seat-tag">觀戰中</span>':''}</div></header>
   ${room.round?`<progress class="match-progress" aria-label="比賽回合進度" value="${room.round}" max="${room.settings.rounds}"></progress>`:''}`;
 }
-export function roster(room,self) {
+export function roster(room,self,embedded=false) {
   const host=self===room.host;
   const active=room.people.filter(p=>!p.spectator);
   const spectators=room.people.filter(p=>p.spectator);
   const playerRow=p=>`<li class="roster-row" style="--player:${p.color}">${initials(p)}<div>${name(p)}<div class="player-flags">${p.id===room.host?'<span class="host-label">房主</span>':''}${p.id===self?'<span>你</span>':''}${p.bot?'<span>AI</span>':`<span class="${p.online?'online':'offline'}">${p.online?p.rtt===null?'在線':p.rtt+' ms':'離線'}</span>`}</div></div>${room.phase==='lobby'&&!p.spectator?`<span class="badge ${p.ready?'ready':''}">${p.ready?'已準備':'等待中'}</span>`:''}
       ${host&&p.id!==self?`<button class="icon-button small" data-action="manage" data-id="${p.id}" aria-label="管理 ${esc(p.name)}">•••</button>`:''}</li>`;
-  return `<section class="panel players"><div class="section-head">${icon('♙','icon-purple')}<div><h2>玩家名單</h2><p>${active.length} / ${room.settings.max} 位玩家</p></div></div>
+  return `<section class="panel players${embedded?' roster-embedded':''}">${embedded?`<div class="arena-roster-title"><h2>玩家名單</h2><p>${active.length} / ${room.settings.max} 人</p></div>`:`<div class="section-head">${icon('♙','icon-purple')}<div><h2>玩家名單</h2><p>${active.length} / ${room.settings.max} 位玩家</p></div></div>`}
   <ul class="roster">${active.map(playerRow).join('')}</ul>
   ${spectators.length?`<h3 class="aside-label">觀戰者 · ${spectators.length}</h3><ul class="roster">${spectators.map(playerRow).join('')}</ul>`:''}</section>`;
 }
 
-export function chat(room) {
-  return `<section class="panel chat"><div class="section-head">${icon('◌','icon-purple')}<div><h2>房間聊天室</h2></div></div>
+export function chat(room,embedded=false) {
+  return `<section class="panel chat${embedded?' chat-embedded':''}">${embedded?'':`<div class="section-head">${icon('◌','icon-purple')}<div><h2>房間聊天室</h2></div></div>`}
     <div class="chat-log" role="log" aria-label="聊天訊息">${room.chat.length?room.chat.map(m=>`<div class="chat-message ${m.sticker?'sticker':m.reaction?'reaction':''}"><b style="--message-color:${esc(m.color)}">${esc(m.avatar)} ${esc(m.name)}</b><span>${esc(m.text)}</span></div>`).join(''):'<p class="muted">揪團、交換情報，或傳個表情。</p>'}</div>
     <div class="reaction-bar">${reactions.map(e=>`<button class="reaction-button" data-action="reaction" data-text="${e}" aria-label="傳送 ${e}">${e}</button>`).join('')}</div>
     <div class="reaction-bar" aria-label="快速貼圖">${stickers.map(([label,e])=>`<button class="reaction-button" data-action="sticker" data-text="${e}" title="${label}" aria-label="傳送貼圖 ${label}">${e}</button>`).join('')}</div>

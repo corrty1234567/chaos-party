@@ -22,6 +22,8 @@ const tracks={
   'arena-stars':{bpm:156,lead:'square',bass:48,notes:[72,79,84,0,79,81,86,0,74,81,86,89,0,84,81,79]},
   'arena-crown':{bpm:145,lead:'triangle',bass:45,notes:[69,0,76,72,0,79,76,67,0,74,71,0,74,79,76,0]},
   'arena-zone':{bpm:150,lead:'sawtooth',bass:46,notes:[70,77,0,75,79,0,82,77,70,0,74,77,0,84,81,77]},
+  'arena-bomb':{bpm:166,lead:'square',bass:41,notes:[66,66,0,78,63,0,66,75,65,65,0,77,64,67,79,0]},
+  'arena-ball':{bpm:151,lead:'triangle',bass:49,notes:[73,77,80,0,85,0,80,77,75,79,82,0,87,82,79,0]},
   result:{bpm:105,lead:'sine',bass:48,notes:[76,0,79,81,84,0,81,0,74,0,77,79,84,0,79,0]},
   final:{bpm:120,lead:'triangle',bass:53,notes:[77,81,84,89,0,89,84,81,79,82,86,91,0,89,86,82]}
 };
@@ -53,6 +55,11 @@ const cues={
   arenaBump:{notes:[60,77],voice:'triangle',size:.115,gap:.03},
   arenaCrown:{notes:[62,66,74,86],voice:'triangle',size:.11,gap:.055},
   arenaEvent:{notes:[53,58,65,58],voice:'square',size:.06,gap:.065},
+  arenaPickup:{notes:[74,82,88],voice:'sine',size:.095,gap:.048},
+  arenaPower:{notes:[57,64,69,78],voice:'triangle',size:.108,gap:.033},
+  arenaBoom:{notes:[54,49,41,37],voice:'sawtooth',size:.11,gap:.035},
+  arenaPass:{notes:[63,75,73],voice:'square',size:.058,gap:.024},
+  arenaGoal:{notes:[67,72,76,79,84,91],voice:'triangle',size:.131,gap:.048},
   error:{notes:[61,54],voice:'triangle',size:.069}
 };
 

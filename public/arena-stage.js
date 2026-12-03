@@ -1,5 +1,6 @@
-import { arenaLayouts,arenaWorld,spawnPoints } from './arena-rules.js';
+import { arenaLayouts,arenaPowers,arenaWorld } from './arena-rules.js';
 import { sound } from './audio.js';
+import { drawArenaEffects,showBomb } from './arena-effects.js';
 
 const {w,h,radius}=arenaWorld;
 const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
@@ -61,8 +62,10 @@ class ArenaControls {
     if (direction) {
       event.preventDefault();
       if (pressed&&!this.keys.has(direction)) {this.keys.add(direction);this.emit();}
+    } else if (pressed&&name==='e'&&!event.repeat) {
+      event.preventDefault();this.emit({item:true});
     } else if (pressed&&(name===' '||name==='shift')&&!event.repeat && !event.target.closest?.('button')) {
-      event.preventDefault();this.emit(true);
+      event.preventDefault();this.emit({dash:true});
     }
   }
 
@@ -72,16 +75,16 @@ class ArenaControls {
     return x||y?{x:x*100,y:y*100}:this.axis;
   }
 
-  emit(dash=false,heartbeat=false) {
+  emit({dash=false,heartbeat=false,item=false}={}) {
     if (!this.canPlay()) return;
     const {x,y}=this.vector();
     const signature=x+','+y;
-    if (!dash&&signature===this.last&&!heartbeat) return;
+    if (!dash&&!item&&signature===this.last&&!heartbeat) return;
     const now=performance.now();
-    if (!dash&&(x||y)&&now-this.sentAt<42) return;
+    if (!dash&&!item&&(x||y)&&now-this.sentAt<42) return;
     this.last=signature;
     this.sentAt=now;
-    this.send({x,y,dash});
+    this.send({x,y,dash,item});
   }
 
   frame(time) {
@@ -89,7 +92,7 @@ class ArenaControls {
     const {x,y}=this.vector();
     if (!(x||y)) return;
     const elapsed=time-this.sentAt;
-    if (elapsed>120) this.emit(false,true);
+    if (elapsed>120) this.emit({heartbeat:true});
     else if (elapsed>42 && this.last!==x+','+y) this.emit();
   }
 
@@ -110,9 +113,11 @@ class ArenaControls {
 
   pointerDown(event) {
     if (!this.canPlay()) return;
-    if (event.target.closest('[data-arena-dash]')) {
+    const action=event.target.closest('[data-arena-dash],[data-arena-item]');
+    if (action) {
+      if (action.disabled) return;
       event.preventDefault();
-      this.emit(true);
+      this.emit(action.hasAttribute('data-arena-item')?{item:true}:{dash:true});
       return;
     }
     const stick=event.target.closest('.arena-stick');
@@ -178,14 +183,14 @@ export class ArenaStage {
     requestAnimationFrame(time=>this.draw(time));
   }
 
-  sync(room,profile) {
-    this.profile=profile;
+  sync(room,memberId) {
     this.layout=arenaLayouts[room?.arenaLayout??0];
     const isArena=room?.settings.mode==='arena';
     const key=isArena?`${room.code}:${room.matchId??'lobby'}:${room.round}`:'menu';
     if (key!==this.key) {
       this.key=key;
       this.frame=null;
+      this.ballVisual=null;
       this.positions=[];
       this.particles=[];
       this.flashes=[];
@@ -203,6 +208,7 @@ export class ArenaStage {
       this.incoming(room.arenaFrame);
     } else if (isArena&&!this.frame) {
       this.parties=room.people.filter(p=>!p.spectator);
+      this.self=this.parties.findIndex(p=>p.id===memberId);
     } else if (!isArena) {
       this.parties=[];
     }
@@ -216,9 +222,14 @@ export class ArenaStage {
         if ((own[4]&1)&&!(old[4]&1)) sound('arenaDash');
         if ((own[4]&2)&&!(old[4]&2)) sound('arenaHit');
         if (own[6]>old[6]) sound('arenaBump');
-        if (this.mode==='arena-stars'&&Math.trunc(own[3])>Math.trunc(old[3])) sound('arenaStar');
+        if (own[7]&&own[7]!==old[7]) sound('arenaPickup');
+        if (own[8]>old[8]) sound('arenaPower');
+        if (this.mode==='arena-stars'&&Math.trunc(own[3])>Math.trunc(old[3])) sound(own[9]>0&&own[9]%3===0?'combo':'arenaStar');
       }
       if (frame.crown?.[2]!==this.frame.crown?.[2]) sound('arenaCrown');
+      if (frame.bomb?.[2]!==this.frame.bomb?.[2]) sound('arenaBoom');
+      else if (frame.bomb?.[0]!==this.frame.bomb?.[0]) sound('arenaPass');
+      if (frame.ball?.[5]!==this.frame.ball?.[5]) sound('arenaGoal');
       if (frame.alert?.seq!==this.frame.alert?.seq) sound('arenaEvent');
       if (!this.reduced) this.effects(frame);
     }
@@ -239,6 +250,7 @@ export class ArenaStage {
     for (const [i,p] of frame.players.entries()) {
       const gain=Math.floor(p[3])-Math.floor(this.frame.players[i]?.[3]??0);
       if (gain>0&&this.mode==='arena-stars') this.flashes.push({x:p[0],y:p[1]-48,text:'+'+gain,life:620});
+      if (gain>0&&p[9]>0&&p[9]%3===0) this.flashes.push({x:p[0],y:p[1]-71,text:`${p[9]} 連擊！`,life:680});
       if ((p[4]&2)&&!(this.frame.players[i]?.[4]&2)) {
         for (let point=0;point<7;point++) {
           const theta=point*Math.PI*2/7;
@@ -270,6 +282,21 @@ export class ArenaStage {
       }
     }
     this.updateCooldown(own?.[5]??0);
+    this.updateItem(box,own?.[7]);
+  }
+
+  updateItem(box,id) {
+    const slot=box.querySelector('[data-arena-item]');
+    if (!slot||slot.dataset.power===(id??'')) return;
+    const power=arenaPowers[id];
+    slot.dataset.power=id??'';
+    slot.disabled=!power;
+    slot.style.setProperty('--power-color',power?.color??'#9bb2da');
+    slot.querySelector('[data-item-name]').textContent=power?.name??'撿道具';
+    slot.querySelector('[data-item-icon]').textContent=power?.icon??'◇';
+    slot.querySelector('[data-item-hint]').textContent=power?(matchMedia('(pointer:coarse)').matches?'點擊使用':'E 使用'):'空';
+    slot.title=power?.hint??'踩上彩色道具即可撿起';
+    slot.setAttribute('aria-label',power?`使用${power.name}，${power.hint}`:'道具槽目前是空的');
   }
 
   updateCooldown(ms) {
@@ -300,7 +327,10 @@ export class ArenaStage {
       this.canvas.width=Math.round(vw*dpr);
       this.canvas.height=Math.round(vh*dpr);
     }
-    const field=this.frame?.players??this.parties.map((p,i)=>[...spawnPoints[i],0,0,p.online?4:0,0,0]);
+    const field=this.frame?.players??this.parties.map((p,i)=>{
+      const position=i===0?[w/2,h/2]:[w/2+(i%4-1.5)*108,h/2+(Math.ceil(i/4)-2.5)*90];
+      return [...position,0,0,p.online?4:0,0,0];
+    });
     const camera=vw/vh<1.1;
     const scale=camera?Math.max(.64,Math.min(vh/h,.93)):Math.min(vw/(w+58),vh/(h+48));
     const ownX=this.positions[this.self]?.x??field[this.self]?.[0]??w/2;
@@ -317,10 +347,11 @@ export class ArenaStage {
     ctx.save();ctx.translate(offsetX,offsetY);ctx.scale(scale,scale);
     ctx.drawImage(this.floorTexture(),-14,-14);
     const gameTime=this.frame?(this.live?this.frame.time+Math.min(140,time-this.arrival):this.frame.time):0;
+    if (this.frame) drawArenaEffects(ctx,this.frame,gameTime,time,this.reduced,this.smoothBall(dt));
     if (this.frame?.zone) this.drawZone(ctx,this.frame.zone);
     for (const hazard of this.frame?.hazards??[]) this.drawHazard(ctx,hazard,gameTime);
     for (const [id,x,y,worth] of this.frame?.stars??scenery.map((p,i)=>[i,...p])) this.drawStar(ctx,x,y,worth,time+id*61);
-    this.drawPlayers(ctx,field,dt);
+    this.drawPlayers(ctx,field,dt,gameTime);
     if (this.frame?.crown?.[2]===-1) crown(ctx,this.frame.crown[0],this.frame.crown[1]-6);
     this.drawEffects(ctx,dt);
     ctx.restore();
@@ -352,6 +383,19 @@ export class ArenaStage {
     for (const [x,y] of [[49,49],[w-49,49],[w-49,h-49],[49,h-49]]) {
       ctx.strokeStyle=map.edge;ctx.lineWidth=5;circle(ctx,x,y,10);ctx.stroke();
     }
+  }
+
+  smoothBall(dt) {
+    const ball=this.frame.ball;
+    if (!ball) return null;
+    const [x,y]=ball;
+    const goals=ball[5];
+    const prior=this.ballVisual;
+    if (!prior||prior.goals!==goals) return this.ballVisual={x,y,goals};
+    const sample=1-Math.exp(-dt/43);
+    prior.x+=(x-prior.x)*sample;
+    prior.y+=(y-prior.y)*sample;
+    return prior;
   }
 
   floorTexture() {
@@ -404,7 +448,7 @@ export class ArenaStage {
     spark(ctx,x,y,impact?r*.74:16,4);ctx.fillStyle=impact?'#ffffdd':'#ff9eaf';ctx.fill();
   }
 
-  drawPlayers(ctx,players,dt) {
+  drawPlayers(ctx,players,dt,gameTime) {
     const smooth=1-Math.exp(-dt/42);
     for (const [i,p] of players.entries()) {
       const visual=this.positions[i]??={x:p[0],y:p[1]};
@@ -419,6 +463,12 @@ export class ArenaStage {
         ctx.lineCap='round';ctx.strokeStyle=meta.color+'91';ctx.lineWidth=15;
         ctx.beginPath();ctx.moveTo(x-Math.cos(angle)*58,y-Math.sin(angle)*58);ctx.lineTo(x,y);ctx.stroke();
       }
+      if (p[4]&16) {
+        circle(ctx,x,y,radius+11);ctx.strokeStyle='#ffdd80';ctx.lineWidth=2.8;ctx.stroke();
+      }
+      if (p[4]&8) {
+        circle(ctx,x,y,radius+8);ctx.strokeStyle='#aefae4';ctx.lineWidth=3.7;ctx.stroke();
+      }
       circle(ctx,x+3,y+6,radius+2);ctx.fillStyle='#080f2bb8';ctx.fill();
       circle(ctx,x,y,radius+(self?5:2));ctx.strokeStyle=self?'#f9ffb2':'#0c173e';ctx.lineWidth=self?3:2;ctx.stroke();
       circle(ctx,x,y,radius);ctx.fillStyle=meta.color;ctx.fill();
@@ -429,6 +479,7 @@ export class ArenaStage {
       for (const eye of [-4.5,4.5]) {circle(ctx,6,eye,2.3);ctx.fillStyle=stun?'#ffb8d5':'#eefff9';ctx.fill();}
       ctx.restore();
       if (this.frame?.crown?.[2]===i) crown(ctx,x,y-radius-22);
+      if (this.frame?.bomb?.[0]===i) showBomb(ctx,x,y-radius-24,this.frame.bomb[1],gameTime);
       ctx.textAlign='center';ctx.font=`${self?'900':'750'} 15px system-ui, sans-serif`;ctx.lineWidth=4;ctx.strokeStyle='#0d1737';ctx.fillStyle=self?'#f8ffb9':'#f0f5ff';
       const name=[...meta.name].slice(0,12).join('');
       ctx.strokeText(name,x,y+radius+20,130);ctx.fillText(name,x,y+radius+20,130);
@@ -462,11 +513,11 @@ export class ArenaStage {
       circle(ctx,x+ww*zoneX/w,y+hh*zoneY/h,r*ww/w);
       ctx.fillStyle='#8dffbc65';ctx.fill();
     }
-    if (this.frame.crown) {
-      const [cx,cy,holder]=this.frame.crown;
-      const target=holder<0?[cx,cy]:this.frame.players[holder];
+    const feature=this.objectiveTarget();
+    if (feature&&!this.frame.zone) {
+      const target=feature.point;
       circle(ctx,x+ww*target[0]/w,y+hh*target[1]/h,4);
-      ctx.fillStyle='#ffdd73';ctx.fill();
+      ctx.fillStyle=feature.color;ctx.fill();
     }
     for (const [i,p] of this.frame.players.entries()) {
       circle(ctx,x+ww*p[0]/w,y+hh*p[1]/h,i===this.self?3:2);
@@ -475,16 +526,28 @@ export class ArenaStage {
   }
 
   targetArrow(ctx,vw,vh,offsetX,offsetY,scale) {
-    const crown=this.frame.crown;
-    const target=this.frame.zone??(crown?(crown[2]>=0?this.frame.players[crown[2]]:crown):null);
-    if (!target) return;
+    const feature=this.objectiveTarget();
+    if (!feature) return;
+    const target=feature.point;
     const x=offsetX+target[0]*scale,y=offsetY+target[1]*scale;
     if (x>14&&x<vw-14&&y>12&&y<vh-15) return;
     const angle=Math.atan2(y-vh*.53,x-vw/2);
     const anchorX=clamp(x,19,vw-19),anchorY=clamp(y,155,Math.max(155,vh-155));
     ctx.save();ctx.translate(anchorX,anchorY);ctx.rotate(angle);
     ctx.beginPath();ctx.moveTo(10,0);ctx.lineTo(-8,-7);ctx.lineTo(-4,0);ctx.lineTo(-8,7);ctx.closePath();
-    ctx.fillStyle=crown?'#ffeb91':'#9bffce';ctx.strokeStyle='#122549';ctx.lineWidth=2;
+    ctx.fillStyle=feature.color;ctx.strokeStyle='#122549';ctx.lineWidth=2;
     ctx.fill();ctx.stroke();ctx.restore();
+  }
+
+  objectiveTarget() {
+    const frame=this.frame;
+    if (frame.zone) return {point:frame.zone,color:'#9bffce'};
+    if (frame.crown) {
+      const point=frame.crown[2]<0?frame.crown:frame.players[frame.crown[2]];
+      return {point,color:'#ffeb91'};
+    }
+    if (frame.ball) return {point:frame.ball.slice(2,4),color:'#ffeb91'};
+    if (frame.bomb?.[0]>=0) return {point:frame.players[frame.bomb[0]],color:'#ffb1ce'};
+    return null;
   }
 }

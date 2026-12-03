@@ -230,6 +230,33 @@ test('多人標準教學在未全員確認時保留 42 秒',()=>{
   assert.equal(room.phase,'countdown');
 });
 
+test('預設競技場打滿七輪、前五輪不重複，最後兩輪倍率提高',()=>{
+  const {engine,room,advance}=roomFixture();
+  assert.equal(room.settings.rounds,7);
+  engine.receive('a',{type:'settings',values:{chaos:false}});
+  engine.receive('a',{type:'ready'});
+  engine.receive('b',{type:'ready'});
+  engine.receive('a',{type:'start'});
+  const games=[];
+  const multipliers=[];
+  for (let i=0;i<7;i++) {
+    assert.equal(room.phase,'roll');
+    games.push(room.game);
+    multipliers.push(room.multiplier);
+    for (const phase of ['tutorial','countdown','play','result']) {
+      advance(room.deadline);
+      assert.equal(room.phase,phase);
+    }
+    advance(room.deadline);
+  }
+  assert.equal(room.phase,'final');
+  assert.equal(room.final.rounds,7);
+  assert.equal(new Set(games.slice(0,5)).size,5);
+  assert.equal(games[0],'arena-stars');
+  assert.equal(games[6],'arena-stars');
+  assert.deepEqual(multipliers,[1,1,1,1,1,1.5,2]);
+});
+
 test('兩名玩家與觀眾收到同一張共享地圖，移動與斷線由伺服器同步',async t=>{
   const {url}=await start(t,{scale:.24});
   const a=await client(url), b=await client(url), spectator=await client(url);

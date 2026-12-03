@@ -63,18 +63,24 @@ test('桌面、手機觸控及平板觀戰以不同 WebSocket 工作階段跨來
 
   await Promise.all([b.goto(invite),c.goto(invite)]);
   await isVisible(b.getByText('即時伺服器已連線'));
-  assert.equal(await b.locator('input[name=code]').inputValue(),code);
+  await isVisible(b.getByRole('heading',{name:'加入派對'}));
+  assert.equal(await b.locator('.invite-room .room-code').innerText(),code);
+  assert.equal(await b.locator('input[name=code]').count(),0);
+  assert.equal(await b.getByRole('button',{name:'建立房間',exact:true}).count(),0);
   assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  if (process.env.QA_SCREENSHOT_DIR) await b.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'home-mobile.png'),fullPage:true,animations:'disabled'});
-  await b.locator('#nickname').fill('手機乙');
-  await b.getByRole('button',{name:'更換頭像與代表色'}).tap();
-  await b.locator('[data-action="avatar"][data-index="2"]').tap();
-  await b.getByRole('button',{name:'儲存角色'}).tap();
-  await b.getByRole('button',{name:'加入',exact:true}).tap();
-  await c.locator('#nickname').fill('平板丙');
+  if (process.env.QA_SCREENSHOT_DIR) await b.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'invite-mobile.png'),fullPage:true,animations:'disabled'});
+  await b.getByRole('textbox',{name:'玩家暱稱'}).fill('手機乙');
+  await b.getByRole('button',{name:'機器人',exact:true}).tap();
+  await b.getByRole('button',{name:'藍色',exact:true}).tap();
+  await b.getByRole('button',{name:'加入房間',exact:true}).tap();
+  await c.getByRole('textbox',{name:'玩家暱稱'}).fill('平板丙');
   await c.getByRole('button',{name:'以觀眾身分加入'}).tap();
   await isVisible(c.getByText('觀戰者 · 1'));
   await isVisible(a.getByText('手機乙',{exact:true}));
+  const guestAvatar=a.locator('.roster-row').filter({hasText:'手機乙'}).locator('.avatar');
+  assert.equal(await guestAvatar.innerText(),'🤖');
+  assert.match(await guestAvatar.getAttribute('style'),/#70e7ff/);
+  if (process.env.QA_SCREENSHOT_DIR) await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'lobby-desktop.png'),animations:'disabled'});
   await a.getByRole('button',{name:'房間規則'}).click();
   await a.locator('dialog select[name=mode]').selectOption('classic');
   await a.locator('dialog select[name=rounds]').selectOption('3');
@@ -192,8 +198,14 @@ test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移�
   const code=await a.locator('.room-code').innerText();
   await b.goto(url+'/?room='+code);
   await isVisible(b.getByText('即時伺服器已連線'));
-  await b.locator('#nickname').fill('觸控跑者');
-  await b.getByRole('button',{name:'加入',exact:true}).tap();
+  await b.getByRole('textbox',{name:'玩家暱稱'}).fill('觸控跑者');
+  await b.getByRole('button',{name:'加入房間',exact:true}).tap();
+  const lobbyChat=b.getByRole('button',{name:/房間聊天室/});
+  await isVisible(lobbyChat);
+  assert.equal(await lobbyChat.getAttribute('aria-expanded'),'false');
+  await lobbyChat.tap();
+  await isVisible(b.getByRole('textbox',{name:'聊天訊息'}));
+  await lobbyChat.tap();
   await a.getByRole('button',{name:'我準備好了'}).click();
   await b.getByRole('button',{name:'我準備好了'}).tap();
   await a.getByRole('button',{name:'開始比賽'}).click();
@@ -237,6 +249,28 @@ test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移�
   await new Promise(resolve=>setTimeout(resolve,510));
   await a.mouse.up();
   assert.equal(moved(bFrames.filter(m=>m.frame?.time>beforeMouse.time),own,pointerStart),true);
+  const live=service.engine.rooms.get(code).gameState;
+  live.chaosEnabled=false;
+  live.hazards=[];
+  live.storm=live.sweep=null;
+  function putCrate(index,power) {
+    const p=live.players[index];
+    p.item='';
+    p.stunned=0;
+    live.crates=[{id:++live.crateId,x:p.x,y:p.y,power,until:Date.now()+10000}];
+  }
+  putCrate(own,'shield');
+  const shield=a.getByRole('button',{name:/使用護盾/});
+  await isVisible(shield,3000);
+  await a.keyboard.press('e');
+  await isVisible(a.getByRole('button',{name:'道具槽目前是空的'}),3000);
+  assert.ok(bFrames.some(m=>m.type==='arena'&&(m.frame.players[own][4]&8)!==0));
+  putCrate(peer,'magnet');
+  const magnet=b.getByRole('button',{name:/使用磁鐵/});
+  await isVisible(magnet,3000);
+  await magnet.tap();
+  await isVisible(b.getByRole('button',{name:'道具槽目前是空的'}),3000);
+  assert.ok(aFrames.some(m=>m.type==='arena'&&(m.frame.players[peer][4]&16)!==0));
   await a.getByRole('button',{name:'玩法',exact:true}).click();
   await isVisible(a.locator('dialog .arena-rule'));
   await a.getByRole('button',{name:'關閉',exact:true}).click();
@@ -245,4 +279,93 @@ test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移�
     await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'arena-desktop.png'),animations:'disabled'});
     await b.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'arena-mobile.png'),animations:'disabled'});
   }
+});
+
+test('無效邀請清楚顯示原因，加入失敗可保留暱稱和頭像',async t=>{
+  const service=createPartyServer();
+  const url=await listen(service.server);
+  t.after(()=>service.close());
+  const browser=await chromium.launch({headless:true,executablePath:browserPath??defaultBrowser});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto(url+'/?room=123');
+  await isVisible(page.getByRole('heading',{name:'邀請連結有誤'}));
+  assert.equal(await page.getByRole('button',{name:'加入房間',exact:true}).count(),0);
+  await page.getByRole('button',{name:'回到大廳',exact:true}).click();
+  assert.equal(new URL(page.url()).searchParams.has('room'),false);
+  await isVisible(page.getByRole('button',{name:'建立房間',exact:true}));
+  await page.goto(url+'/?room=000000');
+  await isVisible(page.getByText('即時伺服器已連線'));
+  const nickname=page.getByRole('textbox',{name:'玩家暱稱'});
+  await nickname.fill('留住我的角色');
+  await page.getByRole('button',{name:'狐狸',exact:true}).click();
+  await page.getByRole('button',{name:'加入房間',exact:true}).click();
+  await isVisible(page.getByRole('alert').getByText(/找不到/));
+  assert.equal(await nickname.inputValue(),'留住我的角色');
+  assert.equal(await page.getByRole('button',{name:'狐狸',exact:true}).getAttribute('aria-pressed'),'true');
+});
+
+test('同一分頁開新邀請，可以返回原座位或加入新房',async t=>{
+  const service=createPartyServer();
+  const url=await listen(service.server);
+  t.after(()=>service.close());
+  const browser=await chromium.launch({headless:true,executablePath:browserPath??defaultBrowser});
+  t.after(()=>browser.close());
+  async function host(name) {
+    const page=await browser.newPage();
+    await page.goto(url);
+    await isVisible(page.getByText('即時伺服器已連線'));
+    await page.getByRole('textbox',{name:'玩家暱稱'}).fill(name);
+    await page.getByRole('button',{name:'建立房間',exact:true}).click();
+    await isVisible(page.getByRole('heading',{name:'派對房間'}));
+    return [page,await page.locator('.room-code').innerText()];
+  }
+  const [guest,oldCode]=await host('原房主');
+  const [,newCode]=await host('朋友房主');
+  const link=url+'/?room='+newCode;
+  await guest.goto(link);
+  await isVisible(guest.getByRole('heading',{name:'加入派對'}));
+  await guest.getByRole('button',{name:'回到原本的房間'}).click();
+  await isVisible(guest.getByRole('heading',{name:'派對房間'}));
+  assert.equal(await guest.locator('.room-code').innerText(),oldCode);
+  await guest.goto(link);
+  await guest.getByRole('button',{name:'加入房間',exact:true}).click();
+  await isVisible(guest.getByRole('heading',{name:'派對房間'}));
+  assert.equal(await guest.locator('.room-code').innerText(),newCode);
+});
+
+test('首頁可試玩爆彈接力和狂撞彈珠，場地收到爆彈和球門狀態',async t=>{
+  const service=createPartyServer({scale:.27,tickRate:16});
+  const url=await listen(service.server);
+  t.after(()=>service.close());
+  const browser=await chromium.launch({headless:true,executablePath:browserPath??defaultBrowser});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1440,height:920}});
+  const errors=[];
+  const frames=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
+    const message=JSON.parse(payload);
+    if (message.type==='arena') frames.push(message.frame);
+  }));
+  await page.goto(url);
+  await isVisible(page.getByText('即時伺服器已連線'));
+  await page.getByRole('textbox',{name:'玩家暱稱'}).fill('試玩玩家');
+  for (const [title,field,file] of [['爆彈接力','bomb','bomb-mode.png'],['狂撞彈珠','ball','ball-mode.png']]) {
+    frames.length=0;
+    await page.getByRole('button',{name:'試玩'+title,exact:true}).click();
+    await page.getByRole('button',{name:'進入競技場'}).click();
+    await isVisible(page.locator('.arena-live'));
+    await new Promise(resolve=>setTimeout(resolve,450));
+    assert.ok(frames.some(frame=>Array.isArray(frame[field])));
+    if (process.env.QA_SCREENSHOT_DIR) {
+      await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});
+      await page.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,file),animations:'disabled'});
+    }
+    await page.getByRole('button',{name:'選單',exact:true}).click();
+    await page.getByRole('button',{name:'離開房間',exact:true}).click();
+    await page.getByRole('button',{name:'離開',exact:true}).click();
+    await isVisible(page.getByRole('heading',{name:'CHAOS PARTY'}));
+  }
+  assert.deepEqual(errors,[]);
 });
