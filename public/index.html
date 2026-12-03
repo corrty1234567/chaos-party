@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d0a19">
+  <meta name="description" content="混亂派對是支援 2～16 人的即時連線網頁派對遊戲。開房、揪團，挑戰 24 種迷你遊戲。">
+  <title>CHAOS PARTY／混亂派對</title>
+  <link rel="icon" href="/party-icon.png" type="image/png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="nav shell">
+      <button class="brand" data-action="home" aria-label="混亂派對首頁"><span class="brand-mark" aria-hidden="true">✦</span><span>CHAOS<span class="brand-party"> PARTY</span><small>混亂派對</small></span></button>
+      <nav aria-label="主要導覽">
+        <button class="nav-link selected" data-action="home">遊戲大廳</button>
+        <button class="nav-link" data-action="catalog">迷你遊戲</button>
+        <button class="nav-link" data-action="history">遊戲紀錄</button>
+      </nav>
+      <div class="nav-tools">
+        <button class="icon-button" data-action="sound" aria-label="音效" title="音效">♫</button>
+        <button class="icon-button" data-action="settings" aria-label="設定及玩法" title="設定及玩法">⚙</button>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="shell"></main>
+  <footer class="shell site-footer"><span>✦ &nbsp; CHAOS PARTY／混亂派對</span><button data-action="help" class="text-button">玩法說明</button></footer>
+  <dialog id="dialog"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

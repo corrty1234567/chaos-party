@@ -1,0 +1,26 @@
+import minority from './minority.js';
+import guess from './guess.js';
+import dilemma from './dilemma.js';
+import auction from './auction.js';
+import buttons from './buttons.js';
+import trivia from './trivia.js';
+import timer from './timer.js';
+import reaction from './reaction.js';
+import clicks from './clicks.js';
+import stroop from './stroop.js';
+import shapes from './shapes.js';
+import bomb from './bomb.js';
+import floor from './floor.js';
+import territory from './territory.js';
+import resources from './resources.js';
+import maze from './maze.js';
+import memory from './memory.js';
+import math from './math.js';
+import odd from './odd.js';
+import code from './code.js';
+import risk from './risk.js';
+import boxes from './boxes.js';
+import roulette from './roulette.js';
+import chain from './chain.js';
+
+export const games=Object.fromEntries([minority,guess,dilemma,auction,buttons,trivia,timer,reaction,clicks,stroop,shapes,bomb,floor,territory,resources,maze,memory,math,odd,code,risk,boxes,roulette,chain].map(game=>[game.id,game]));
