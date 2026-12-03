@@ -1,5 +1,6 @@
 import { catalog,categories,items,reactions,stickers } from './catalog.js';
 import { esc,btn,initials,name,icon,gameGuide } from './layout.js';
+import { arenaModes } from './arena-rules.js';
 
 const levels={easy:'簡單',normal:'普通',hard:'困難'};
 const stamps={lobby:'房間大廳',selection:'挑選遊戲',roll:'遊戲轉盤',tutorial:'回合教學',countdown:'同步倒數',play:'遊戲進行中',result:'回合結算',final:'最終結算'};
@@ -47,7 +48,7 @@ export function lobby(room,me) {
     <div class="ready-meter"><span>${ready} / ${active.length} 已準備</span><progress max="${active.length||1}" value="${ready}"></progress></div>
     <div class="inline-actions center">${me.spectator?'':btn(me.ready?'取消準備':'我準備好了','ready',me.ready?'secondary':'primary')}${host?btn('開始比賽','start','primary',active.length<2||ready!==active.length?'disabled':''):btn(me.spectator?'加入遊玩':'切換觀戰','mode','secondary')}${btn('編輯角色','edit-profile','secondary')}</div>
     ${host?`<div class="lobby-tools">${btn('房間規則','rules')}${btn(room.locked?'解除房間鎖定':'鎖定房間','lock')}${room.settings.ai&&active.length<room.settings.max?btn('新增 AI 玩家','bot'):''}</div>`:''}
-    <div class="lobby-rules"><span>${room.settings.rounds} 輪</span><span>${categories[room.settings.category]?.name??'全部類型'}</span><span>${levels[room.settings.difficulty]}</span><span>${({random:'隨機抽取',manual:'手動選擇',vote:'玩家投票'})[room.settings.selection]}</span><span>${room.settings.chaos?'混亂事件開啟':'混亂事件關閉'}</span><span>${room.settings.items?'道具開啟':'道具關閉'}</span></div>
+    <div class="lobby-rules"><span>${room.settings.rounds} 輪</span><span>${room.settings.mode==='arena'?'共享競技場':categories[room.settings.category]?.name??'全部類型'}</span><span>${levels[room.settings.difficulty]}</span><span>${({random:'隨機抽取',manual:'手動選擇',vote:'玩家投票'})[room.settings.selection]}</span><span>${room.settings.chaos?'混亂事件開啟':'混亂事件關閉'}</span><span>${room.settings.items?'道具開啟':'道具關閉'}</span></div>
   </section>`;
 }
 export function itemsPanel(room,me) {
@@ -61,7 +62,7 @@ function notesMarkup(notes) {
   if (!notes?.length) return '';
   return `<ul class="round-notes">${notes.map(note=>`<li>${note.source?.startsWith('https://')?`<a href="${esc(note.source)}" target="_blank" rel="noopener noreferrer">查看題目來源</a>`:esc(note)}</li>`).join('')}</ul>`;
 }
-function phaseGate(room,label,waiting) {
+export function phaseGate(room,label,waiting) {
   const gate=room.gate;
   if (!gate) return '';
   return `<div class="phase-gate">
@@ -71,7 +72,7 @@ function phaseGate(room,label,waiting) {
 }
 function resultView(room) {
   const people=room.ranking;
-  return `<section class="panel round-result page-enter"><div class="round-top"><div><span class="eyebrow"><i></i> 第 ${room.round} 輪結算</span><h2>${catalog[room.game].name}</h2></div>${clock(room.deadline,'result')}</div>
+  return `<section class="panel round-result page-enter"><div class="round-top"><div><span class="eyebrow"><i></i> 第 ${room.round} 輪結算</span><h2>${(arenaModes[room.game]??catalog[room.game]).name}</h2></div>${clock(room.deadline,'result')}</div>
   ${room.result.spotlight?`<p class="spotlight">✦ 本輪領先 · ${esc(room.result.spotlight)}</p>`:''}
   ${room.result.event?`<div class="chaos-event"><b>⚡ ${esc(room.result.event.name)}</b><span>${esc(room.result.event.description)}</span></div>`:''}
   <div class="result-table" role="table" aria-label="本輪積分">

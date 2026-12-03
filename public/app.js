@@ -4,6 +4,9 @@ import { esc,btn,home,catalogMarkup,profileForm,settingsForm,personalSettings,st
 import { roomHeader,roster,chat,renderBoardRanking,itemsPanel,roundView,finalView } from './game-view.js';
 import { guideFor } from './guides.js';
 import { audioPrefs,unlockAudio,setSoundScene,sound } from './audio.js';
+import { arenaModes } from './arena-rules.js';
+import { ArenaStage } from './arena-stage.js';
+import { arenaRoom,arenaGuide } from './arena-view.js';
 
 const main=document.querySelector('#main');
 const dialog=document.querySelector('#dialog');
@@ -40,6 +43,14 @@ let pickFilter='all';
 let deferredEntry;
 let pingMarker=0;
 let joinPending=false;
+const arenaStage=new ArenaStage(document.querySelector('#arena-world'),{
+  canPlay:()=>view==='room'&&connection==='open'&&!dialog.open,
+  send:value=>{
+    if (socket?.readyState===WebSocket.OPEN && room?.phase==='play' && room.screen.arena) {
+      socket.send(JSON.stringify({type:'input',round:room.round,stage:0,value}));
+    }
+  }
+});
 
 function read(storage,key,fallback) {
   try { return JSON.parse(storage.getItem(key))??fallback; } catch { return fallback; }
@@ -96,6 +107,13 @@ function connect() {
       setView('room');
       return;
     }
+    if (m.type==='arena') {
+      if (room?.code===m.code && room.round===m.round && room.phase==='play' && room.screen?.arena) {
+        room.arenaFrame=m.frame;
+        if (view==='room') arenaStage.incoming(m.frame);
+      }
+      return;
+    }
     if (m.type==='state') {
       if (!session) return;
       const next=m.room;
@@ -133,6 +151,10 @@ function connect() {
         }
       }
       if (view==='room') render();
+      if (dialog.open) {
+        const overlay=dialog.querySelector('[data-room-chat]');
+        if (overlay) patch(overlay,chat(room));
+      }
       return;
     }
     if (m.type==='exit') { joinPending=false; exitSession(); notice(m.message); return; }
@@ -155,6 +177,7 @@ function connect() {
 }
 function schedule() {
   clearInterval(syncTimer);
+  arenaStage.controls.reset();
   notes.clear();
   joinPending=false;
   updateConnection('offline');
@@ -217,6 +240,7 @@ function patch(element,markup) {
 }
 function setView(next,scroll=true) {
   if (view!==next) {
+    arenaStage.controls.reset();
     if (view==='home') {
       formProfile();
       code=main.querySelector('[name="code"]')?.value??code;
@@ -229,22 +253,35 @@ function setView(next,scroll=true) {
 }
 function updateSoundScene() {
   if (view!=='room'||!room) return setSoundScene('home');
-  if (room.phase==='play') return setSoundScene(room.game==='timer'?'silent':catalog[room.game].category);
+  if (room.phase==='play') return setSoundScene(room.game==='timer'?'silent':arenaModes[room.game]?room.game:catalog[room.game].category);
   const scene={lobby:'lobby',selection:'pick',roll:'silent',tutorial:'tutorial',countdown:'silent',result:'result',final:'final'}[room.phase];
   setSoundScene(scene??'home');
 }
 function render() {
+  const arenaRoomActive=view==='room'&&room?.settings.mode==='arena';
+  document.body.classList.toggle('arcade-home',view==='home');
+  document.body.classList.toggle('arena-room-active',arenaRoomActive);
+  document.body.classList.toggle('arena-playing',arenaRoomActive&&room.phase==='play');
+  document.body.classList.toggle('classic-playing',view==='room'&&!arenaRoomActive&&room?.phase==='play');
+  arenaStage.sync(arenaRoomActive?room:null,profile);
   document.querySelectorAll('.nav-link').forEach(b=>{
     const selected=b.dataset.action===(view==='room'?'home':view);
     b.classList.toggle('selected',selected);
     if (selected) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   });
   if (view==='home') return patch(main,home(profile,code,connection,Boolean(session)));
-  if (view==='catalog') return patch(main,catalogMarkup(filter,true));
+  if (view==='catalog') return patch(main,catalogMarkup(filter));
   if (view==='history') return patch(main,historyMarkup());
   if (!room||!session) return patch(main,'<section class="panel empty-state"><h1>正在進入房間…</h1><p>請稍候。</p></section>');
   const me=room.people.find(p=>p.id===session.id);
   if (!me) return;
+  if (arenaRoomActive) {
+    const status=connection==='open'?'':'<p class="reconnect-banner arena-reconnect">連線中斷，正在重新加入競技場…</p>';
+    patch(main,status+arenaRoom(room,me));
+    arenaStage.updateHud();
+    updateClocks();
+    return;
+  }
   if (!main.querySelector('#room-layout')) {
     patch(main,'<div id="room-layout"><div id="room-header"></div><p id="room-status" class="reconnect-banner" hidden>連線中斷，正在重新加入房間…</p><div class="room-columns"><div class="room-primary"><div id="match-area"></div><div id="item-area"></div></div><aside><div id="roster-area"></div><div id="score-area"></div><div id="chat-area"></div></aside></div></div>');
   }
@@ -295,19 +332,26 @@ function starting(type,details={}) {
   joinPending=send(type,{...local,...details});
 }
 function show(title,markup,wide=false) {
+  arenaStage.controls.reset();
   modalGuide=undefined;
   dialog.classList.toggle('wide-dialog',wide);
   dialog.innerHTML=`<div class="dialog-inner"><header><h2>${esc(title)}</h2><button class="icon-button" data-action="close" aria-label="關閉">×</button></header>${markup}</div>`;
   if (!dialog.open) dialog.showModal();
 }
 function showGameGuide(id,live=false,answer) {
+  const arena=arenaModes[id];
+  if (arena) {
+    show(arena.name,`${arenaGuide(arena)}${live?'':btn('和 AI 試玩','practice','primary dialog-action',`data-id="${id}"`)}`,true);
+    modalGuide={id,live};
+    return;
+  }
   const game=catalog[id];
   show(`${game.icon} ${game.name}`,`${live?'<p class="guide-live-note">本輪仍在計時。</p>':''}${gameGuide(id,answer)}${live?'':btn('和 AI 練習','practice','primary dialog-action',`data-id="${id}"`)}`,true);
   modalGuide={id,live};
   if (answer!==undefined) dialog.querySelector(`[data-key="guide-${answer}"]`)?.focus({preventScroll:true});
 }
 function gameplayHelp() {
-  show('玩法說明',`<div class="guide"><ol><li>輸入暱稱，建立房間或使用六位代碼加入。</li><li>每位玩家點選「我準備好了」，由房主開始。單人模式會自動加入 AI。</li><li>每輪先看贏法、做一個示範，再按「看懂了，準備開始」。遊戲中可以再按「玩法」查看。</li><li>電腦可用數字鍵選答案，移動遊戲可用方向鍵或 WASD。手機可直接點畫面。</li><li>每輪按名次得分。最後比較累積總分，也可以下載結算圖片。</li></ol>${btn('瀏覽遊戲圖鑑','catalog','primary')}</div>`);
+  show('競技場玩法',`${arenaGuide(arenaModes['arena-stars'])}${btn('試玩搶星亂鬥','practice','primary dialog-action','data-id="arena-stars"')}`,true);
 }
 function applyPrefs() {
   document.documentElement.classList.toggle('reduced',prefs.reduced);
@@ -331,7 +375,7 @@ function updateClocks() {
       const key=phaseKey+':'+seconds;
       if (key!==countdownKey && seconds) sound('count');
       countdownKey=key;
-    } else if (node.dataset.clockKey?.startsWith('play-') && seconds>0 && seconds<=3) {
+    } else if ((node.dataset.clockKey?.startsWith('play-')||node.dataset.clockKey==='arena-play') && seconds>0 && seconds<=3) {
       const key=phaseKey+':'+seconds;
       if (urgencyKey!==key) sound('urgent');
       urgencyKey=key;
@@ -431,6 +475,12 @@ document.addEventListener('click',event=>{
     case 'sound': prefs.mute=!prefs.mute; applyPrefs(); if (!prefs.mute) sound('press'); break;
     case 'create': starting('create'); break;
     case 'practice': starting('practice',{game:id}); break;
+    case 'arena-dash': if (event.detail===0) arenaStage.controls.emit(true); break;
+    case 'arena-menu':
+      show('競技場選單',`<div class="inline-actions">${btn('房間聊天室','arena-chat')}${btn('玩家名單','arena-roster')}${btn('遊戲設定','settings')}${btn('全螢幕','fullscreen')}${btn('離開房間','leave','danger')}</div>`);
+      break;
+    case 'arena-chat': show('房間聊天室',`<div data-room-chat>${chat(room)}</div>`); break;
+    case 'arena-roster': show('玩家名單',roster(room,session.id)); break;
     case 'spectate': starting('join',{code:main.querySelector('[name="code"]')?.value.trim(),spectator:true}); break;
     case 'home-profile':
       profileScope='home';
@@ -537,7 +587,7 @@ document.addEventListener('submit',event=>{
     const field=form.elements.message;
     const text=field.value.trim();
     send('chat',{text},true,()=>{
-      const current=document.querySelector('.chat-form [name="message"]');
+      const current=(dialog.open?dialog:main).querySelector('.chat-form [name="message"]');
       if (current?.value.trim()===text) current.value='';
     });
   }
@@ -555,6 +605,7 @@ document.addEventListener('change',event=>{
   const field=event.target;
   if (field.name==='nickname'&&view==='home'&&!dialog.open) formProfile();
   if (field.name==='rounds') field.form.querySelector('.custom-rounds').hidden=field.value!=='custom';
+  if (field.name==='mode'&&field.form?.dataset.form==='rules') field.form.querySelector('[data-classic-field]').hidden=field.value!=='classic';
   if (field.closest('.personal-settings')&&field.type==='checkbox') { prefs[field.name]=field.checked; applyPrefs(); }
 });
 document.addEventListener('input',event=>{
@@ -563,7 +614,7 @@ document.addEventListener('input',event=>{
   if (field.name==='volume') { prefs.volume=Number(field.value);dialog.querySelector('#volume-value').textContent=prefs.volume+'%';applyPrefs(); }
 });
 document.addEventListener('keydown',event=>{
-  if (dialog.open||view!=='room'||room?.phase!=='play'||room.screen.locked||room.screen.spectator||event.target.closest?.('input,select,textarea,[contenteditable]')) return;
+  if (dialog.open||view!=='room'||room?.phase!=='play'||room.screen.arena||room.screen.locked||room.screen.spectator||event.target.closest?.('input,select,textarea,[contenteditable]')) return;
   const control=room.screen.control;
   const direction={ArrowUp:'up',w:'up',ArrowDown:'down',s:'down',ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right'}[event.key];
   if (direction && control?.type==='move') { event.preventDefault();input(direction); }

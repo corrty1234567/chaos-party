@@ -19,6 +19,9 @@ const tracks={
   survival:{bpm:124,lead:'sawtooth',bass:41,notes:[65,0,68,0,72,68,0,70,63,0,67,0,70,67,0,68]},
   puzzle:{bpm:104,lead:'sine',bass:55,notes:[79,83,86,0,0,86,83,0,81,84,88,0,0,86,84,0]},
   luck:{bpm:132,lead:'triangle',bass:50,notes:[74,78,81,86,0,83,81,78,73,76,79,85,0,81,78,76]},
+  'arena-stars':{bpm:156,lead:'square',bass:48,notes:[72,79,84,0,79,81,86,0,74,81,86,89,0,84,81,79]},
+  'arena-crown':{bpm:145,lead:'triangle',bass:45,notes:[69,0,76,72,0,79,76,67,0,74,71,0,74,79,76,0]},
+  'arena-zone':{bpm:150,lead:'sawtooth',bass:46,notes:[70,77,0,75,79,0,82,77,70,0,74,77,0,84,81,77]},
   result:{bpm:105,lead:'sine',bass:48,notes:[76,0,79,81,84,0,81,0,74,0,77,79,84,0,79,0]},
   final:{bpm:120,lead:'triangle',bass:53,notes:[77,81,84,89,0,89,84,81,79,82,86,91,0,89,86,82]}
 };
@@ -44,6 +47,12 @@ const cues={
   event:{notes:[60,63,71,75],voice:'triangle',size:.095},
   item:{notes:[65,70,77,82],voice:'sine',size:.083},
   final:{notes:[60,64,67,72,0,74,76,79,84],voice:'triangle',size:.14,gap:.086},
+  arenaDash:{notes:[52,67,79],voice:'triangle',size:.10,gap:.022},
+  arenaHit:{notes:[51,48,42],voice:'square',size:.08,gap:.032},
+  arenaStar:{notes:[81,86,93],voice:'sine',size:.09,gap:.027},
+  arenaBump:{notes:[60,77],voice:'triangle',size:.115,gap:.03},
+  arenaCrown:{notes:[62,66,74,86],voice:'triangle',size:.11,gap:.055},
+  arenaEvent:{notes:[53,58,65,58],voice:'square',size:.06,gap:.065},
   error:{notes:[61,54],voice:'triangle',size:.069}
 };
 

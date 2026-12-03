@@ -1,10 +1,14 @@
 import { randomUUID,randomBytes } from 'node:crypto';
 import { avatars,colors,categories,defaults,reactions,stickers,items } from '../public/catalog.js';
-import { games } from './games/index.js';
+import { games as classicGames } from './games/index.js';
+import { arenaGames } from './games/arena.js';
+import { arenaLayouts } from '../public/arena-rules.js';
 import { int,pick,shuffle } from './games/common.js';
 import { board,rankRound,awards } from './results.js';
 
 const phases={selection:23000,roll:2400,tutorial:42000,countdown:3000,result:20000};
+const arenaPhases={selection:16000,roll:850,tutorial:17000,countdown:3000,result:9000};
+const games={...classicGames,...arenaGames};
 const pace={fast:.78,standard:1,relaxed:1.16};
 const difficulties=['easy','normal','hard'];
 const own=(object,key)=>typeof key==='string' && Object.hasOwn(object,key);
@@ -29,7 +33,7 @@ function player(input,now,extra={}) {
 function settings(input) {
   if (!input || typeof input!=='object') fail('設定格式錯誤。');
   const clean={};
-  const values={category:['all',...Object.keys(categories)],selection:['random','manual','vote'],difficulty:difficulties,multiplier:['fixed','rising'],pace:Object.keys(pace)};
+  const values={mode:['arena','classic'],category:['all',...Object.keys(categories)],selection:['random','manual','vote'],difficulty:difficulties,multiplier:['fixed','rising'],pace:Object.keys(pace)};
   for (const [key,value] of Object.entries(input)) {
     if (!own(defaults,key)) continue;
     if (key==='max' && Number.isInteger(value) && value>=2 && value<=16) clean[key]=value;
@@ -77,9 +81,11 @@ export class Rooms {
       do { roomCode=String(int(100000,999999)); } while (this.rooms.has(roomCode));
       member=player(message,now);
       room={code:roomCode,created:now,seen:now,host:member.id,phase:'lobby',practice:type==='practice',settings:{...defaults},players:[member],locked:false,round:0,chat:[],usedGames:new Set(),next:{},dirty:true,deadline:null};
+      if (type==='create'&&message.mode==='classic') room.settings.mode='classic';
       this.rooms.set(roomCode,room);
       if (room.practice) {
         room.settings={...room.settings,max:4,rounds:message.game?1:3,chaos:false,items:false};
+        if (message.game && classicGames[message.game]) room.settings.mode='classic';
         room.practiceGame=message.game;
         this.addBot(room,now);
         this.addBot(room,now);
@@ -112,6 +118,7 @@ export class Rooms {
     member.online=true;
     member.socket=connection;
     member.offlineAt=null;
+    if (type==='resume'&&room.phase==='play') games[room.game].reconnect?.(room.gameState,member.id);
     room.seen=now;
     this.connections.set(connection,{room,player:member});
     this.send(connection,{type:'session',code:room.code,token:member.token,id:member.id});
@@ -220,6 +227,10 @@ export class Rooms {
         const game=games[room.game];
         room.gameState.now=now;
         const adjusted=Math.max(room.gameState.start,now-Math.min(120,(p.rtt??0)/2));
+        if (game.arena) {
+          if (game.input(room.gameState,p.id,m.value,room.context,adjusted,m.stage)) room.seen=now;
+          return false;
+        }
         if (!game.input(room.gameState,p.id,m.value,room.context,adjusted,m.stage)) {
           if (['maze','territory','clicks','stars'].includes(room.game)) return false;
           fail('這個操作不可用或已提交。');
@@ -301,13 +312,16 @@ export class Rooms {
     room.final=null;
     room.lastTrivia=null;
     room.categoryCount={};
+    room.arenaLayout=int(0,arenaLayouts.length-1);
+    room.lastArenaFrame=null;
     room.usedGames.clear();
     this.prepare(room,now);
   }
 
   options(room) {
     const count=room.match.length;
-    const available=Object.values(games).filter(g=>g.min<=count&&g.max>=count&&(room.settings.category==='all'||g.category===room.settings.category));
+    const pool=room.settings.mode==='arena'?arenaGames:classicGames;
+    const available=Object.values(pool).filter(g=>g.min<=count&&g.max>=count&&(g.arena||room.settings.category==='all'||g.category===room.settings.category));
     const fresh=available.filter(g=>!room.usedGames.has(g.id));
     const alternatives=available.filter(g=>g.id!==room.game);
     return (fresh.length?fresh:alternatives.length?alternatives:available).map(g=>g.id);
@@ -327,6 +341,7 @@ export class Rooms {
   }
 
   randomGame(room) {
+    if (room.settings.mode==='arena') return room.round===1?'arena-stars':room.options[0];
     if (room.settings.category!=='all') return room.options[0];
     const openers=new Set(['stars','rush','shapes','minority','roulette']);
     const options=room.round===1?room.options.filter(id=>openers.has(id)&&(id!=='minority'||room.match.length>2)):room.options;
@@ -344,7 +359,10 @@ export class Rooms {
     room.multiplier=(room.settings.multiplier==='rising'?(left===0?2:left===1?1.5:1):1)*(room.mods.double?2:1);
   }
 
-  ms(room,phase) { return Math.round(phases[phase]*pace[room.settings.pace]*this.scale); }
+  ms(room,phase) {
+    const timings=room.settings.mode==='arena'?arenaPhases:phases;
+    return Math.round(timings[phase]*pace[room.settings.pace]*this.scale);
+  }
 
   beginPause(room,phase,now) {
     room.phase=phase;
@@ -381,12 +399,14 @@ export class Rooms {
     room.deadline=now+Math.ceil(seconds*1000*this.scale);
     room.context={
       players:room.match,start:now,end:room.deadline,difficulty:difficulties[level],lastTrivia:room.lastTrivia,
+      arenaLayout:(room.arenaLayout+room.round-1)%arenaLayouts.length,
       rememberTrivia:question=>{room.lastTrivia=question;},
       hasEffect:(id,e)=>room.match.find(p=>p.id===id).effects.some(x=>x.id===e&&x.round>=room.round),
       blockSwap:id=>this.block(room.match.find(p=>p.id===id),['lock','shield'],room.round)
     };
     room.gameState=game.init(room.context);
-    room.botAt=new Map(room.match.filter(p=>p.bot).map(p=>[p.id,now+int(350,1600)*this.scale]));
+    room.lastArenaFrame=game.arena?game.frame(room.gameState):null;
+    room.botAt=new Map(room.match.filter(p=>p.bot&&!game.arena).map(p=>[p.id,now+int(350,1600)*this.scale]));
   }
 
   finish(room,now) {
@@ -411,7 +431,9 @@ export class Rooms {
       if (room.round===1) p.firstRank=current;
       if (old>current && room.round>1) p.stats.rise=Math.max(old-current,p.stats.rise??0);
       p.effects=p.effects.filter(x=>x.round>room.round);
-      if (!p.bot && room.settings.items && row.rank!==null && !result.noPoints && (row.rank===1||room.round%2===0) && p.inventory.length<3) p.inventory.push(pick(Object.keys(items)));
+      if (!p.bot && room.settings.items && row.rank!==null && !result.noPoints && (row.rank===1||room.round%2===0) && p.inventory.length<3) {
+        p.inventory.push(pick(Object.keys(items).filter(id=>!game.arena||id!=='reroll')));
+      }
     }
     const spotlight=rows.find(x=>x.rank!==null);
     room.result={rows,previous,notes:[...result.notes],spotlight:spotlight&&!result.noPoints?room.match.find(p=>p.id===spotlight.id).name:null,event:null};
@@ -474,7 +496,12 @@ export class Rooms {
       } else if (room.phase==='play') {
         const game=games[room.game];
         const s=room.gameState;
-        if (game.tick(s,room.context,now)) room.dirty=true;
+        if (game.tick(s,room.context,now)) {
+          if (game.arena) {
+            room.lastArenaFrame=game.frame(s);
+            this.publishArena(room);
+          } else room.dirty=true;
+        }
         if (!s.done) {
           for (const [id,due] of room.botAt) {
             if (now<due) continue;
@@ -563,12 +590,14 @@ export class Rooms {
     return {
       type:'state',serverNow:this.now(),room:{
         code:room.code,host:room.host,locked:room.locked,practice:room.practice,phase,deadline:room.deadline,
+        matchId:room.matchId,arenaLayout:room.arenaLayout===undefined?0:(room.arenaLayout+Math.max(0,room.round-1))%arenaLayouts.length,
         people,settings:room.settings,round:room.round,game:phase==='lobby'?null:room.game,multiplier:room.multiplier,
         effectiveDifficulty:room.mods?.hard?difficulties[Math.min(2,difficulties.indexOf(room.settings.difficulty)+1)]:room.settings.difficulty,
         hidden,ranking,chat:room.chat,options:phase==='selection'?room.options:[],chooser:phase==='selection'?room.chooser:null,
         vote:phase==='selection'?room.votes.get(p.id):null, votes:phase==='selection'?room.votes.size:0,
         result:phase==='result'?room.result:null,final:phase==='final'?room.final:null,gate,mods:phase==='play'||phase==='tutorial'?{underdog:p.effects.some(x=>x.id==='underdog'&&x.round===room.round)}:{},
         screen:phase==='play'?{...games[room.game].view(room.gameState,p.id,room.context), spectator:p.spectator||!room.match.includes(p)}:null,
+        arenaFrame:phase==='play'&&games[room.game].arena?room.lastArenaFrame:null,
         inventory:p.inventory,itemUsed:p.used===(phase==='result'?room.round+1:room.round)
       }
     };
@@ -577,5 +606,10 @@ export class Rooms {
   publish(room) {
     room.dirty=false;
     for (const p of room.players) if (p.socket) this.send(p.socket,this.view(room,p));
+  }
+
+  publishArena(room) {
+    const update={type:'arena',code:room.code,round:room.round,frame:room.lastArenaFrame};
+    for (const p of room.players) if (p.socket) this.send(p.socket,update);
   }
 }

@@ -48,7 +48,7 @@ test('桌面、手機觸控及平板觀戰以不同 WebSocket 工作階段跨來
 
   await a.goto(url);
   await isVisible(a.getByText('即時伺服器已連線'));
-  assert.equal(await a.locator('.hero img').evaluate(async image=>{await image.decode();return image.naturalWidth;}),1536);
+  assert.equal(await a.locator('#arena-world').evaluate(canvas=>canvas.getBoundingClientRect().width===innerWidth),true);
   if (process.env.QA_SCREENSHOT_DIR) {
     await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});
     await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'home-desktop.png'),fullPage:true,animations:'disabled'});
@@ -76,6 +76,7 @@ test('桌面、手機觸控及平板觀戰以不同 WebSocket 工作階段跨來
   await isVisible(c.getByText('觀戰者 · 1'));
   await isVisible(a.getByText('手機乙',{exact:true}));
   await a.getByRole('button',{name:'房間規則'}).click();
+  await a.locator('dialog select[name=mode]').selectOption('classic');
   await a.locator('dialog select[name=rounds]').selectOption('3');
   await a.locator('dialog select[name=category]').selectOption('mind');
   await a.locator('dialog select[name=selection]').selectOption('manual');
@@ -145,7 +146,7 @@ test('遊戲圖鑑可進入指定遊戲的真人對 AI 單輪練習',async t=>{
   await page.goto(url);
   await isVisible(page.getByText('即時伺服器已連線'));
   await page.locator('#nickname').fill('練習玩家');
-  await page.getByRole('button',{name:'迷你遊戲',exact:true}).click();
+  await page.locator('.nav-link[data-action="catalog"]').click();
   assert.equal(await page.locator('.game-card').count(),26);
   await page.locator('[data-action="filter-catalog"][data-id="mind"]').click();
   assert.equal(await page.locator('.game-card').count(),6);
@@ -165,38 +166,83 @@ test('遊戲圖鑑可進入指定遊戲的真人對 AI 單輪練習',async t=>{
   await isVisible(page.getByRole('heading',{name:'CHAOS PARTY'}));
 });
 
-test('從首頁試玩兩款新遊戲，驗證場景配樂和搶星、補貨音效',async t=>{
-  const service=createPartyServer({scale:.24,tickRate:15});
+test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移動',async t=>{
+  const service=createPartyServer({scale:.32,tickRate:20});
   const url=await listen(service.server);
   t.after(()=>service.close());
   const browser=await chromium.launch({headless:true,executablePath:browserPath??defaultBrowser});
   t.after(()=>browser.close());
-  const page=await browser.newPage();
-  await page.addInitScript(()=>{
-    window.partyAudio=[];
-    const start=OscillatorNode.prototype.start;
-    OscillatorNode.prototype.start=function(...args) {
-      window.partyAudio.push({voice:this.type,frequency:this.frequency.value});
-      return start.apply(this,args);
-    };
-  });
-  await page.goto(url);
-  await isVisible(page.getByText('即時伺服器已連線'));
-  await page.locator('#nickname').fill('星星玩家');
-  await page.getByRole('button',{name:'試玩搶星風暴'}).click();
-  await page.getByRole('button',{name:'看懂了，準備開始'}).click();
-  await page.waitForFunction(()=>{
-    if (document.querySelector('.game-feedback.correct')) return true;
-    document.querySelector('button.cell.gold,button.cell.star')?.click();
-    return false;
-  },{},{polling:150,timeout:6000});
-  await page.waitForFunction(()=>window.partyAudio.some(note=>note.voice==='square'),{},{timeout:4000});
-  await page.getByRole('button',{name:'離開房間',exact:true}).click();
-  await page.getByRole('button',{name:'離開',exact:true}).click();
-  await page.getByRole('button',{name:'試玩甜點搶單'}).click();
-  await page.getByRole('button',{name:'看懂了，準備開始'}).click();
-  await page.getByRole('button',{name:/補貨 草莓/}).click();
-  await isVisible(page.getByText('草莓已補貨 +2'));
-  await page.waitForFunction(()=>window.partyAudio.some(note=>note.voice==='sawtooth'),{},{timeout:4000});
-  assert.ok(await page.evaluate(()=>new Set(window.partyAudio.map(note=>note.frequency)).size>=9));
+  const desktop=await browser.newContext({viewport:{width:1440,height:900}});
+  const mobile=await browser.newContext({...devices['Pixel 7']});
+  const [a,b]=await Promise.all([desktop.newPage(),mobile.newPage()]);
+  const tracks=new Map();
+  for (const page of [a,b]) {
+    const frames=[];
+    tracks.set(page,frames);
+    page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
+      const message=JSON.parse(payload);
+      if (message.type==='arena' || message.room?.screen?.arena) frames.push(message);
+    }));
+  }
+  await a.goto(url);
+  await isVisible(a.getByText('即時伺服器已連線'));
+  await a.locator('#nickname').fill('鍵盤跑者');
+  await a.getByRole('button',{name:'建立房間',exact:true}).click();
+  await isVisible(a.getByRole('heading',{name:'派對房間'}));
+  const code=await a.locator('.room-code').innerText();
+  await b.goto(url+'/?room='+code);
+  await isVisible(b.getByText('即時伺服器已連線'));
+  await b.locator('#nickname').fill('觸控跑者');
+  await b.getByRole('button',{name:'加入',exact:true}).tap();
+  await a.getByRole('button',{name:'我準備好了'}).click();
+  await b.getByRole('button',{name:'我準備好了'}).tap();
+  await a.getByRole('button',{name:'開始比賽'}).click();
+  await a.getByRole('button',{name:'進入競技場'}).click();
+  await b.getByRole('button',{name:'進入競技場'}).tap();
+  await isVisible(a.locator('.arena-live'));
+  await isVisible(b.locator('.arena-stick'));
+  const aFrames=tracks.get(a),bFrames=tracks.get(b);
+  const aStart=aFrames.find(m=>m.type==='state').room;
+  const bStart=bFrames.find(m=>m.type==='state').room;
+  const own=aStart.screen.arena.self,peer=bStart.screen.arena.self;
+  assert.notEqual(own,peer);
+  assert.deepEqual(aStart.screen.arena.ids,bStart.screen.arena.ids);
+  assert.deepEqual(aStart.arenaFrame,bStart.arenaFrame);
+  assert.equal(await a.locator('.play-card').count(),0);
+  assert.equal(await a.locator('.arena-live').evaluate(node=>node.getBoundingClientRect().height===innerHeight),true);
+  const ownStart=aStart.arenaFrame.players[own];
+  const theirStart=bStart.arenaFrame.players[peer];
+  const hKey=ownStart[0]<660?'d':'a',vKey=ownStart[1]<410?'s':'w';
+  await a.keyboard.down(hKey);
+  await a.keyboard.down(vKey);
+  await a.keyboard.press('Space');
+  await new Promise(resolve=>setTimeout(resolve,470));
+  await a.keyboard.up(hKey);
+  await a.keyboard.up(vKey);
+  const stick=await b.locator('.arena-stick').boundingBox();
+  const cdp=await mobile.newCDPSession(b);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{
+    x:stick.x+stick.width/2+(theirStart[0]<660?22:-22),
+    y:stick.y+stick.height/2+(theirStart[1]<410?22:-22)
+  }]});
+  await new Promise(resolve=>setTimeout(resolve,490));
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  const moved=(frames,index,initial)=>frames.some(m=>m.type==='arena'&&Math.hypot(m.frame.players[index][0]-initial[0],m.frame.players[index][1]-initial[1])>22);
+  assert.equal(moved(bFrames,own,ownStart),true);
+  assert.equal(moved(aFrames,peer,theirStart),true);
+  const beforeMouse=bFrames.findLast(m=>m.type==='arena').frame;
+  const pointerStart=beforeMouse.players[own];
+  await a.mouse.move(pointerStart[0]<660?1040:410,pointerStart[1]<410?612:295);
+  await a.mouse.down();
+  await new Promise(resolve=>setTimeout(resolve,510));
+  await a.mouse.up();
+  assert.equal(moved(bFrames.filter(m=>m.frame?.time>beforeMouse.time),own,pointerStart),true);
+  await a.getByRole('button',{name:'玩法',exact:true}).click();
+  await isVisible(a.locator('dialog .arena-rule'));
+  await a.getByRole('button',{name:'關閉',exact:true}).click();
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});
+    await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'arena-desktop.png'),animations:'disabled'});
+    await b.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'arena-mobile.png'),animations:'disabled'});
+  }
 });

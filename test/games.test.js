@@ -6,6 +6,7 @@ import { makeMaze } from '../server/games/maze.js';
 import { rankRound,board,awards } from '../server/results.js';
 import { catalog } from '../public/catalog.js';
 import { guideFor } from '../public/guides.js';
+import { arenaGames } from '../server/games/arena.js';
 
 const start=1_000_000;
 function players(n) {
@@ -14,6 +15,82 @@ function players(n) {
 function context(game,n=4,difficulty='normal') {
   return {players:players(n),difficulty,start,end:start+game.seconds*1000};
 }
+
+test('競技場拒絕超範圍輸入，碰撞由伺服器扣分、掉星及限制衝刺',()=>{
+  const game=arenaGames['arena-stars'];
+  const ctx=context(game,2);
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  const [a,b]=s.players;
+  Object.assign(a,{x:580,y:410,angle:0});
+  Object.assign(b,{x:628,y:410,points:5,angle:0});
+  s.stars=[];
+  s.nextStar=Infinity;
+  s.now=start;
+  assert.equal(game.input(s,a.id,{x:400,y:0,dash:true},ctx,start,0),false);
+  assert.equal(game.input(s,a.id,{x:100,y:0,dash:true},ctx,start,0),true);
+  game.tick(s,ctx,start+40);
+  assert.equal(b.points,3);
+  assert.equal(a.bumps,1);
+  assert.ok(b.stunned>start+40);
+  const cooldown=a.nextDash;
+  s.now=start+60;
+  game.input(s,a.id,{x:100,y:0,dash:true},ctx,s.now,0);
+  assert.equal(a.nextDash,cooldown);
+});
+
+test('三種競技場都會產生伺服器事件、記錄操作並正常結算',()=>{
+  for (const game of Object.values(arenaGames)) {
+    const ctx={...context(game,16,'hard'),arenaLayout:2};
+    ctx.players.forEach(p=>{p.online=true;p.bot=true;});
+    const s=game.init(ctx);
+    for (let now=start;now<=ctx.end;now+=40) game.tick(s,ctx,now);
+    assert.equal(game.frame(s).players.length,16);
+    assert.equal(s.done,true);
+    assert.ok(s.alertCounter>3);
+    assert.equal(game.result(s).active.size,16);
+    assert.ok(Object.values(game.result(s).scores).some(points=>points>0));
+    game.cleanup(s);
+  }
+});
+
+test('皇冠可用衝刺奪取，離線時隨角色掉落',()=>{
+  const game=arenaGames['arena-crown'];
+  const ctx=context(game,2);
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  const [a,b]=s.players;
+  Object.assign(a,{x:580,y:410,angle:0});
+  Object.assign(b,{x:628,y:410});
+  s.crown.holder=b.id;
+  s.now=start;
+  game.input(s,a.id,{x:100,y:0,dash:true},ctx,start,0);
+  game.tick(s,ctx,start+40);
+  assert.equal(s.crown.holder,a.id);
+  assert.ok(a.points>0);
+  game.disconnect(s,a.id);
+  assert.equal(s.crown.holder,null);
+});
+
+test('熱區只有操作過的玩家可以得分，獨佔得分速度加倍',()=>{
+  const game=arenaGames['arena-zone'];
+  const ctx=context(game,2);
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  const [a,b]=s.players;
+  Object.assign(a,{x:620,y:410});
+  Object.assign(b,{x:708,y:410});
+  s.now=start;
+  game.input(s,a.id,{x:1,y:0,dash:false},ctx,start,0);
+  game.tick(s,ctx,start+60);
+  assert.equal(a.points,.24);
+  assert.equal(b.points,0);
+  s.now=start+60;
+  game.input(s,b.id,{x:1,y:0,dash:false},ctx,s.now,0);
+  game.tick(s,ctx,start+120);
+  assert.equal(a.points,.36);
+  assert.equal(b.points,.12);
+});
 
 test('26 款遊戲都有教學，皆可透過合法操作得分並在時間內結算',async t=>{
   assert.deepEqual(Object.keys(games).sort(),Object.keys(catalog).sort());

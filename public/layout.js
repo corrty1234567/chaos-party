@@ -1,5 +1,6 @@
 import { avatars,colors,categories,catalog } from './catalog.js';
 import { guideFor } from './guides.js';
+import { arenaModes } from './arena-rules.js';
 
 export const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 export const icon=(value,cls='')=>`<span class="icon ${cls}" aria-hidden="true">${value}</span>`;
@@ -19,52 +20,38 @@ export function profileForm(p,scope='room') {
   </section>`;
 }
 
-export function catalogMarkup(filter='all',all=false) {
-  if (!all) {
-    return `<section class="catalog-section" id="mini-games"><div class="catalog-heading"><div><h2>選一款暖身</h2><p>先試一小局，再揪朋友來玩。</p></div>${btn(`全部 ${Object.keys(catalog).length} 款遊戲`,'catalog','secondary')}</div>
-    <div class="feature-cards">${['stars','rush','shapes'].map(id=>{
-      const g=catalog[id];
-      return `<article class="feature-card" data-game="${id}">
-        <div class="feature-art" aria-hidden="true"><span>${g.icon}</span></div>
-        <div class="feature-copy"><span class="card-meta">${categories[g.category].name} · 約 ${g.seconds} 秒</span><h3>${g.name}</h3>${btn('試玩','practice','secondary',`data-id="${id}" aria-label="試玩${g.name}"`)}</div>
-      </article>`;
-    }).join('')}</div></section>`;
-  }
-  return `<section class="catalog-page page-enter"><div class="page-heading"><span class="eyebrow"><i></i> 遊戲圖鑑</span><h1>迷你遊戲</h1><p>挑一款暖身，或先看看每款遊戲的操作。</p></div>
+export function catalogMarkup(filter='all') {
+  return `<section class="catalog-page page-enter"><div class="page-heading"><h1>經典迷你遊戲</h1><p>挑一款暖身，或先看看每款遊戲的操作。</p></div>
     <div class="filters" aria-label="遊戲分類">${[['all','全部'],...Object.entries(categories).map(([k,c])=>[k,c.name])].map(([k,l])=>btn(l,'filter-catalog',filter===k?'selected-filter':'secondary',`data-id="${k}" aria-pressed="${filter===k}"`)).join('')}</div>
     <div class="game-cards">${Object.values(catalog).filter(g=>filter==='all'||filter===g.category).map(g=>`<article class="panel game-card" style="--accent:${categories[g.category].color}"><span class="category-icon">${g.icon}</span><span class="card-meta">${categories[g.category].name} · 約 ${g.seconds} 秒</span><h2>${g.name}</h2><p>${g.description}</p><div class="inline-actions">${btn('玩法與操作','game-guide','secondary',`data-id="${g.id}"`)}${btn('練習','practice','primary',`data-id="${g.id}"`)}</div></article>`).join('')}</div></section>`;
 }
 
 export function home(p,code,status,canResume) {
-  return `<div class="page-enter">
-    <div class="entry-grid">
-    <section class="hero">
-      <div class="hero-art" aria-hidden="true"><img src="/party-hero.webp" alt="" fetchpriority="high"></div>
-      <div class="hero-copy">
-        <h1 aria-label="CHAOS PARTY"><span>CHAOS</span><em>PARTY<span>.</span></em></h1>
-        <p class="hero-sub">混亂派對</p>
-        <p class="hero-lead">跟朋友拚手速、鬥心機、試手氣。</p>
-      </div>
-      <div class="hero-facts"><span>2–16 人連線</span><span>${Object.keys(catalog).length} 款遊戲</span><span>免註冊</span></div>
-    </section>
-      <section class="launch" aria-label="開始遊戲">
-        <div class="launch-title"><h2>開始派對</h2><p class="connection-line"><i class="${status}"></i><span id="connection-text">${statusText(status)}</span></p></div>
+  return `<div class="arcade-menu">
+    <section class="arcade-intro">
+      <div class="arcade-logotype"><h1 aria-label="CHAOS PARTY">CHAOS<br><em>PARTY<span>.</span></em></h1><p>混亂派對</p></div>
+      <p class="arcade-tagline">跑、撞、搶。同一張地圖，最多 16 人。</p>
+      <p class="connection-line"><i class="${status}"></i><span id="connection-text">${statusText(status)}</span></p>
+      <div class="arena-panel arcade-entry">
         <div class="entry-profile">
           <button class="profile-trigger" data-action="home-profile" aria-label="更換頭像與代表色" title="更換頭像與代表色">${initials(p)}<span aria-hidden="true">✎</span></button>
           <label for="nickname">玩家暱稱<input id="nickname" name="nickname" autocomplete="nickname" placeholder="輸入你的暱稱" maxlength="36" value="${esc(p.name)}"></label>
         </div>
-        ${canResume?btn('回到目前房間','room','primary wide'):btn('<span aria-hidden="true">＋</span> 建立房間','create','primary wide create-main')}
+        ${canResume?btn('回到目前房間','room','primary wide'):btn('建立房間','create','primary wide create-main')}
         <div class="join-block ${code?'invite-found':''}">
             <label class="field-label" for="join-code">朋友的房間代碼</label>
             <form data-form="join" class="join-inline"><input id="join-code" name="code" aria-label="六位房間代碼" inputmode="numeric" pattern="[0-9]{6}" placeholder="輸入房間代碼" maxlength="6" value="${esc(code)}" required><button class="button join-button">加入</button></form>
             ${code?'<p class="invite-note">已填入邀請連結的代碼。</p>':''}
             <button class="text-button spectate" data-action="spectate">以觀眾身分加入</button>
         </div>
-        <button class="practice-strip" data-action="practice"><span class="launch-icon" aria-hidden="true">✦</span><span><strong>單人練習</strong><small>和 AI 玩三輪</small></span><span class="practice-cta">開始練習</span></button>
-      </section>
+        <div class="arcade-entry-actions">${btn('和 AI 試玩','practice','secondary',`data-id="arena-stars"`)}${btn('經典迷你遊戲','catalog','text-button')}</div>
+      </div>
+    </section>
+    <section class="arcade-modes" aria-label="競技場試玩">
+       ${Object.values(arenaModes).map(mode=>`<button type="button" class="arena-mode-tile" data-action="practice" data-id="${mode.id}" aria-label="試玩${mode.name}"><span aria-hidden="true">${mode.icon}</span><strong>${mode.name}</strong></button>`).join('')}
+    </section>
     </div>
-    ${catalogMarkup()}
-  </div>`;
+  `;
 }
 
 export function gameGuide(id,selected) {
@@ -90,10 +77,11 @@ export function settingsForm(s) {
   const preset=[3,5,10,15,20];
   return `<form class="rules-form" data-form="rules">
     <div class="form-grid">
+    ${select('mode','對戰方式',[['arena','即時共享競技場'],['classic','經典迷你遊戲']],s)}
     ${select('max','最大玩家人數',Array.from({length:15},(_,i)=>[i+2,`${i+2} 人`]),s)}
     <label>比賽回合<select name="rounds">${opts([...preset.map(n=>[n,`${n} 輪`]),['custom','自訂']],preset.includes(s.rounds)?s.rounds:'custom')}</select></label>
     <label class="custom-rounds" ${preset.includes(s.rounds)?'hidden':''}>自訂回合數<input name="customRounds" value="${s.rounds}" type="number" min="3" max="50"></label>
-    ${select('category','遊戲類型',[['all','全部類型'],...Object.entries(categories).map(([key,val])=>[key,val.name])],s)}
+    <div data-classic-field ${s.mode==='arena'?'hidden':''}>${select('category','遊戲類型',[['all','全部類型'],...Object.entries(categories).map(([key,val])=>[key,val.name])],s)}</div>
     ${select('selection','遊戲選擇',[['random','隨機'],['manual','房主手動'],['vote','玩家投票']],s)}
     ${select('difficulty','遊戲難度',[['easy','簡單'],['normal','普通'],['hard','困難']],s)}
     ${select('multiplier','積分倍率',[['fixed','固定'],['rising','後兩輪 1.5×／2×']],s)}

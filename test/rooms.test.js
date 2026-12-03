@@ -58,7 +58,7 @@ test('WebSocket 雙人與觀戰同步、祕密選項、結算、逾時、連續�
   await spectator.find(m=>m.type==='session');
   await a.state(r=>r.people.length===3);
   assert.equal((await b.refuse(b.send('start'))).type,'error');
-  await a.ack(a.send('settings',{values:{rounds:3,category:'mind',selection:'manual',chaos:false,items:false}}));
+  await a.ack(a.send('settings',{values:{mode:'classic',rounds:3,category:'mind',selection:'manual',chaos:false,items:false}}));
   await a.ack(a.send('ready'));
   await b.ack(b.send('ready'));
   await a.ack(a.send('chat',{text:'交換情報'}));
@@ -159,7 +159,7 @@ test('離線無人房間會清理，逾期工作階段無法恢復',async t=>{
 
 test('玩家可改票，伺服器按時選出最高票遊戲',()=>{
   const {engine,room,advance}=roomFixture();
-  engine.receive('a',{type:'settings',values:{selection:'vote',category:'mind'}});
+  engine.receive('a',{type:'settings',values:{mode:'classic',selection:'vote',category:'mind'}});
   engine.receive('a',{type:'ready'});
   engine.receive('b',{type:'ready'});
   engine.receive('a',{type:'start'});
@@ -215,6 +215,7 @@ test('單人教學不限時，只有玩家確認後才進入倒數',()=>{
 
 test('多人標準教學在未全員確認時保留 42 秒',()=>{
   const {engine,room,advance}=roomFixture();
+  engine.receive('a',{type:'settings',values:{mode:'classic'}});
   engine.receive('a',{type:'ready'});
   engine.receive('b',{type:'ready'});
   engine.receive('a',{type:'start'});
@@ -227,4 +228,47 @@ test('多人標準教學在未全員確認時保留 42 秒',()=>{
   assert.equal(room.phase,'tutorial');
   advance(tutorialStart+42000);
   assert.equal(room.phase,'countdown');
+});
+
+test('兩名玩家與觀眾收到同一張共享地圖，移動與斷線由伺服器同步',async t=>{
+  const {url}=await start(t,{scale:.24});
+  const a=await client(url), b=await client(url), spectator=await client(url);
+  a.send('create',{name:'東方跑者'});
+  const sa=await a.find(m=>m.type==='session');
+  b.send('join',{name:'西方跑者',code:sa.code});
+  const sb=await b.find(m=>m.type==='session');
+  spectator.send('join',{name:'觀察者',code:sa.code,spectator:true});
+  await spectator.find(m=>m.type==='session');
+  await a.ack(a.send('ready'));
+  await b.ack(b.send('ready'));
+  await a.ack(a.send('start'));
+  await b.state(r=>r.phase==='tutorial'&&r.game==='arena-stars');
+  await a.ack(a.send('advance',{round:1,phase:'tutorial'}));
+  await b.ack(b.send('advance',{round:1,phase:'tutorial'}));
+  const startA=await a.state(r=>r.phase==='play');
+  const startB=await b.state(r=>r.phase==='play');
+  const watch=await spectator.state(r=>r.phase==='play');
+  const actor=startA.screen.arena.self;
+  assert.ok(actor>=0);
+  assert.notEqual(startB.screen.arena.self,actor);
+  assert.deepEqual(startA.screen.arena.ids,startB.screen.arena.ids);
+  assert.equal(watch.screen.arena.self,-1);
+  assert.equal(watch.arenaLayout,startA.arenaLayout);
+  assert.deepEqual(watch.arenaFrame,startA.arenaFrame);
+  const initial=startA.arenaFrame.players[actor];
+  const x=initial[0]<660?100:-100;
+  const y=initial[1]<410?100:-100;
+  await a.ack(a.send('input',{round:1,stage:0,value:{x,y,dash:true}}));
+  const moved=await a.find(m=>m.type==='arena'&&Math.hypot(m.frame.players[actor][0]-initial[0],m.frame.players[actor][1]-initial[1])>=15);
+  const observed=await b.find(m=>m.type==='arena'&&m.frame.time===moved.frame.time);
+  assert.deepEqual(observed.frame,moved.frame);
+  const watcherFrame=await spectator.find(m=>m.type==='arena'&&m.frame.time===moved.frame.time);
+  assert.deepEqual(watcherFrame.frame,moved.frame);
+  b.ws.terminate();
+  await a.find(m=>m.type==='arena'&&!(m.frame.players[startB.screen.arena.self][4]&4));
+  const restored=await client(url);
+  restored.send('resume',{code:sa.code,token:sb.token});
+  const rejoined=await restored.state(r=>r.phase==='play');
+  assert.equal(rejoined.screen.arena.self,startB.screen.arena.self);
+  await a.find(m=>m.type==='arena'&&m.frame.time>moved.frame.time&&m.frame.players[startB.screen.arena.self][4]&4);
 });
