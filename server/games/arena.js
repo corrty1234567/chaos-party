@@ -40,19 +40,22 @@ function moveZone(s,now) {
 }
 
 function stun(s,target,source,now) {
+  if (s.starRound&&now<target.bumpGuardUntil) return false;
   if (target.shieldUntil>now) {
     target.shieldUntil=0;
     arenaEffect(s,'shield',target,50,now);
     return false;
   }
   const length=distance(target,source)||1;
-  target.stunned=now+380;
-  target.pushX=(target.x-source.x)/length*480;
-  target.pushY=(target.y-source.y)/length*480;
+  const push=s.starRound?285:480;
+  target.stunned=now+(s.starRound?135:380);
+  target.bumpGuardUntil=now+590;
+  target.pushX=(target.x-source.x)/length*push;
+  target.pushY=(target.y-source.y)/length*push;
   target.dashUntil=0;
   target.streak=0;
   if (s.kind==='arena-stars'&&target.points>0) {
-    const dropped=Math.min(target.points,2);
+    const dropped=Math.min(target.points,s.starRound?1:2);
     target.points-=dropped;
     for (const star of sprinkle(s,dropped,1,target,38)) {
       star.barred=target.id;
@@ -118,7 +121,8 @@ function aimBot(s,p,now) {
   s.active.add(p.id);
   const closeBall=s.ball&&distance(s.ball,p)<126&&target===s.ball;
   const closeTag=s.bomb?.holder===p.id&&distance(target,p)<146;
-  if (danger||closeBall||closeTag||(distance(target,p)>155&&int(1,4)===1)) startDash(s,p,now);
+  const burst=distance(target,p)>155&&(!s.starRound||s.rapid>now)&&int(1,4)===1;
+  if (danger||closeBall||closeTag||burst) startDash(s,p,now);
   if (p.item&&(danger||int(1,6)===1)) usePower(s,p,now,impact);
 }
 
@@ -160,12 +164,12 @@ function awardsForTick(s,online,seconds,now) {
   const playing=online.filter(p=>s.active.has(p.id));
   if (s.kind==='arena-stars') {
     s.stars=s.stars.filter(star=>{
-      const candidates=playing.filter(p=>(star.barred!==p.id||now>=star.barUntil)&&distance(star,p)<(p.magnetUntil>now?104:radius+23));
+      const candidates=playing.filter(p=>(star.barred!==p.id||now>=star.barUntil)&&distance(star,p)<(p.magnetUntil>now?104:s.starRound?56:radius+23));
       if (!candidates.length) return true;
       const winner=candidates.reduce((closest,p)=>distance(star,p)<distance(star,closest)?p:closest);
-      winner.streak=now<=winner.streakUntil?winner.streak+1:1;
+      winner.streak=s.starRound?0:now<=winner.streakUntil?winner.streak+1:1;
       winner.streakUntil=now+1750;
-      score(s,winner,star.worth+(winner.streak%3===0?2:0),now);
+      score(s,winner,star.worth+(winner.streak>0&&winner.streak%3===0?2:0),now);
       return false;
     });
     if (s.stars.length<Math.max(14,online.length*2) && now>=s.nextStar) {
@@ -202,6 +206,7 @@ function snapshot(s) {
     crates:s.crates.map(p=>[p.id,...packetPoint(p),p.power]),
     mines:s.mines.map(p=>[...packetPoint(p),p.at]),
     effects:s.effects.map(p=>[p.kind,...packetPoint(p),p.r,p.until,p.id]),
+    vaults:s.vaults.map(p=>[...packetPoint(p),p.r,p.at]),
     storm:s.storm&&s.storm.until>active?[...packetPoint(s.storm),s.storm.r,s.storm.at,s.storm.until]:null,
     sweep:s.sweep&&s.sweep.until>active?[s.sweep.vertical,s.sweep.direction,s.sweep.at,s.sweep.until]:null,
     wind:s.wind&&s.wind.until>active?[s.wind.x,s.wind.y,s.wind.until]:null,
@@ -220,17 +225,30 @@ function game(meta) {
         const [x,y]=seats[i];
         const position=blocked(layout,x,y)?safePoint({layout},{x,y},56):{x,y};
         return {id:p.id,name:p.name,bot:p.bot,online:p.online,...position,angle:Math.atan2(410-position.y,660-position.x),
-          dx:0,dy:0,intentUntil:0,pushX:0,pushY:0,dashUntil:0,nextDash:0,dashRequestedUntil:0,stunned:0,botAt:ctx.start,points:0,bumps:0,hit:new Set(),
+          dx:0,dy:0,intentUntil:0,pushX:0,pushY:0,dashUntil:0,nextDash:0,dashRequestedUntil:0,stunned:0,bumpGuardUntil:0,botAt:ctx.start,points:0,bumps:0,hit:new Set(),
           item:'',itemUses:0,autoItem:false,shieldUntil:0,magnetUntil:0,streak:0,streakUntil:0,ballHit:false};
       });
       const s={players,kind:meta.id,difficulty:ctx.difficulty,start:ctx.start,end:ctx.end,lastTick:ctx.start,nextFrame:0,nextStar:0,nextEvent:ctx.start+2800,
         alertCounter:0,starCounter:0,stars:[],hazards:[],turbo:0,rapid:0,doubleUntil:0,eventDeck:[],eventHistory:[],lastEvent:null,
         crates:[],mines:[],effects:[],crateId:0,effectId:0,nextSupply:ctx.start+2600,powerDeck:[],
-        itemsEnabled:ctx.items!==false,chaosEnabled:ctx.chaos!==false,final:Boolean(ctx.final),finalRush:false,
+        itemsEnabled:ctx.items!==false,itemStart:ctx.opening&&ctx.starRound?ctx.start+(ctx.end-ctx.start)*.33:ctx.start,
+        chaosEnabled:ctx.chaos!==false,final:Boolean(ctx.final),finalRush:false,starRound:ctx.starRound,vaults:[],
         layoutIndex,layout,active:new Set(),done:false,alert:null};
       if (meta.id==='arena-stars') {
-        sprinkle(s,17+players.length*2);
-        sprinkle(s,3,3);
+        if (s.starRound) {
+          for (const p of players) {
+            const length=distance(p,{x:w/2,y:h/2});
+            const x=(w/2-p.x)/length,y=(h/2-p.y)/length;
+            for (const [step,worth] of [[91,1],[166,1],[246,3]]) {
+              const point={x:p.x+x*step,y:p.y+y*step};
+              if (!s.stars.some(star=>distance(star,point)<30)) sprinkle(s,1,worth,point,0);
+            }
+          }
+          sprinkle(s,players.length+8,1);
+        } else {
+          sprinkle(s,17+players.length*2);
+          sprinkle(s,3,3);
+        }
       }
       if (meta.id==='arena-crown') s.crown={x:660,y:410,holder:null,shield:0};
       if (meta.id==='arena-bomb') s.bomb=makeBomb(players,ctx.start);
@@ -296,8 +314,8 @@ function game(meta) {
       const stats=Object.fromEntries(s.players.map(p=>[p.id,{}]));
       const top=s.players.reduce((best,p)=>p.bumps>best.bumps?p:best);
       const uses=s.players.reduce((sum,p)=>sum+p.itemUses,0);
-      const notes=[`場地：${s.layout.name}。最多成功衝撞 ${top.bumps} 次。`,`本輪觸發 ${s.eventHistory.length} 次突發事件，使用 ${uses} 次場上道具。`];
-      return {scores,stats,active:s.active,notes};
+      const notes=s.starRound?[]:[`場地：${s.layout.name}。最多成功衝撞 ${top.bumps} 次。`,`本輪觸發 ${s.eventHistory.length} 次突發事件，使用 ${uses} 次場上道具。`];
+      return {scores,stats,active:s.active,notes,scoring:s.starRound?'raw':'rank'};
     },
     disconnect(s,id) {
       const p=s.players.find(member=>member.id===id);

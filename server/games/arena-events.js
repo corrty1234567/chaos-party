@@ -11,6 +11,43 @@ export function announce(s,kind,label,now) {
   s.alert={kind,label,seq:++s.alertCounter,until:now+2200};
 }
 
+function tickStarRound(s,now,sprinkle) {
+  s.vaults=s.vaults.filter(vault=>{
+    if (now<vault.at) return true;
+    if (now>=vault.until) return false;
+    if (!vault.spawned) {
+      sprinkle(s,vault.count,3,vault,Math.floor(vault.r/Math.SQRT2)-8);
+      vault.spawned=true;
+    }
+    return s.stars.some(star=>star.worth===3&&distance(star,vault)<vault.r);
+  });
+  const next=s.starRound.events[s.eventHistory.length];
+  if (!next||now<s.start+(s.end-s.start)*next[0]) return;
+  const [,event]=next;
+  s.eventHistory.push(event);
+  if (event==='gold') {
+    for (const p of s.players) if (p.online) sprinkle(s,2,3,p,140);
+    announce(s,'bonus','金星雨 · 每顆金星 +3',now);
+  } else if (event==='double') {
+    s.doubleUntil=Math.min(s.end,now+6300);
+    announce(s,'bonus','雙倍撿星 · 藍星 +2、金星 +6',now);
+  } else if (event==='rush') {
+    s.rapid=now+5600;
+    for (const p of s.players) p.nextDash=Math.min(p.nextDash,now);
+    announce(s,'turbo','衝刺加快 · 可以更常衝刺',now);
+  } else {
+    const count=event==='twins'?2:1;
+    const points=event==='finale'?[s.layout.points[0]]:shuffle(s.layout.points).slice(0,count);
+    s.vaults=points.map(([x,y])=>({x,y,r:110,at:now+2300,until:now+9000,spawned:false,count:Math.min(14,5+s.players.length)+(event==='finale'?5:0)}));
+    if (event==='finale') {
+      s.finalRush=true;
+      s.rapid=s.end;
+      for (const p of s.players) p.nextDash=Math.min(p.nextDash,now);
+    }
+    announce(s,event==='finale'?'final':'bonus',count===2?'兩處金星空投 · 跑向金圈！':'金星空投 · 跑向金圈！',now);
+  }
+}
+
 function meteors(s,now) {
   const count=s.players.length>9?6:4;
   const centers=shuffle(s.players.filter(p=>p.online)).slice(0,count).map(p=>safePoint(s,p,83));
@@ -80,6 +117,7 @@ const events={
 
 export function tickArenaEvents(s,now,actions) {
   if (!s.chaosEnabled||now>=s.end) return;
+  if (s.starRound) return tickStarRound(s,now,actions.sprinkle);
   if (s.final&&!s.finalRush&&now>=s.end-10000) {
     s.finalRush=true;
     s.turbo=s.rapid=s.end;

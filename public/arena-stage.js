@@ -37,10 +37,10 @@ function crown(ctx,x,y) {
 }
 
 class ArenaControls {
-  constructor(send,canPlay,ownPosition,autoItem) {
+  constructor(send,canPlay,view,autoItem) {
     this.send=send;
     this.canPlay=canPlay;
-    this.ownPosition=ownPosition;
+    this.view=view;
     this.autoItem=autoItem;
     this.keys=new Set();
     this.axis={x:0,y:0};
@@ -62,7 +62,12 @@ class ArenaControls {
     if (!this.canPlay()||event.target.closest?.('input,textarea,select,[contenteditable]')) return;
     if (direction) {
       event.preventDefault();
-      if (pressed&&!this.keys.has(direction)) {this.keys.add(direction);this.emit();}
+      if (pressed&&!this.keys.has(direction)) {
+        if (this.destination) this.axis={x:0,y:0};
+        this.destination=null;
+        this.keys.add(direction);
+        this.emit();
+      }
     } else if (pressed&&name==='e'&&!this.autoItem()) {
       event.preventDefault();
       if (!event.repeat) this.emit({item:true});
@@ -92,7 +97,7 @@ class ArenaControls {
   }
 
   frame(time) {
-    if (this.pointerTarget) this.aimAtPointer();
+    if (this.pointerTarget||this.destination) this.aimAtPointer();
     this.emit({heartbeat:time-this.sentAt>120});
   }
 
@@ -102,6 +107,8 @@ class ArenaControls {
     this.pointer=null;
     this.pointerTarget=null;
     this.stickOrigin=null;
+    this.destination=null;
+    this.tapStart=null;
     this.paintStick();
     this.emit();
     this.last='';
@@ -133,6 +140,8 @@ class ArenaControls {
     this.pointer=event.pointerId;
     const point={x:event.clientX,y:event.clientY};
     const isTouch=event.pointerType!=='mouse';
+    this.destination=null;
+    this.tapStart=this.view()?.tap?{...point,time:performance.now()}:null;
     this.pointerTarget=isTouch?null:point;
     this.stickOrigin=isTouch?point:null;
     hud.setPointerCapture(event.pointerId);
@@ -141,6 +150,7 @@ class ArenaControls {
 
   pointerMove(event) {
     if (event.pointerId!==this.pointer || !this.canPlay()) return;
+    if (this.tapStart&&Math.hypot(event.clientX-this.tapStart.x,event.clientY-this.tapStart.y)>8) this.tapStart=null;
     if (this.pointerTarget) {
       this.pointerTarget={x:event.clientX,y:event.clientY};
       this.aimAtPointer();
@@ -157,20 +167,35 @@ class ArenaControls {
 
   pointerEnd(event) {
     if (event.pointerId!==this.pointer) return;
+    const view=this.view();
+    const tap=this.tapStart;
+    if (event.type==='pointerup'&&tap&&view?.tap&&performance.now()-tap.time<300&&
+        Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<=8) {
+      const margin=radius+30;
+      this.destination={
+        x:clamp((event.clientX-view.left)/view.scale,margin,w-margin),
+        y:clamp((event.clientY-view.top)/view.scale,margin,h-margin)
+      };
+    }
     this.pointer=null;
     this.pointerTarget=null;
     this.stickOrigin=null;
+    this.tapStart=null;
     this.axis={x:0,y:0};
     this.paintStick();
+    if (this.destination) this.aimAtPointer();
     this.emit();
   }
 
   aimAtPointer() {
-    const own=this.ownPosition();
-    if (!own) return;
-    const x=this.pointerTarget.x-own.x,y=this.pointerTarget.y-own.y;
+    const view=this.view();
+    if (!view) return;
+    const target=this.destination;
+    const x=target?target.x-view.x:(this.pointerTarget.x-view.left)/view.scale-view.x;
+    const y=target?target.y-view.y:(this.pointerTarget.y-view.top)/view.scale-view.y;
     const length=Math.hypot(x,y);
-    const scale=length<13?0:100/Math.max(33,length);
+    const scale=length<16?0:100/Math.max(48,length);
+    if (!scale) this.destination=null;
     this.axis={x:Math.round(x*scale),y:Math.round(y*scale)};
   }
 }
@@ -179,7 +204,7 @@ export class ArenaStage {
   constructor(canvas,{send,canPlay,autoItem}) {
     this.canvas=canvas;
     this.ctx=canvas.getContext('2d');
-    this.controls=new ArenaControls(send,()=>this.live&&this.self>=0&&canPlay(),()=>this.screenPosition,autoItem);
+    this.controls=new ArenaControls(send,()=>this.live&&this.self>=0&&canPlay(),()=>this.pointerView,autoItem);
     this.lastTime=0;
     this.positions=[];
     this.parties=[];
@@ -199,6 +224,7 @@ export class ArenaStage {
       this.key=key;
       this.frame=null;
       this.ballVisual=null;
+      this.firstStar=false;
       this.positions=[];
       this.particles=[];
       this.flashes=[];
@@ -207,6 +233,7 @@ export class ArenaStage {
     }
     const config=room?.screen?.arena;
     const live=Boolean(config);
+    this.starSeries=Boolean(room?.starRound);
     if (this.live&&!live) this.controls.reset();
     this.live=live;
     if (config) {
@@ -237,7 +264,8 @@ export class ArenaStage {
       if (frame.crown?.[2]!==this.frame.crown?.[2]) sound('arenaCrown');
       if (frame.bomb?.[2]!==this.frame.bomb?.[2]) sound('arenaBoom');
       else if (frame.bomb?.[0]!==this.frame.bomb?.[0]) sound('arenaPass');
-      if (frame.ball?.[5]!==this.frame.ball?.[5]) sound('arenaGoal');
+      const vaultLanded=this.frame.vaults?.some(vault=>this.frame.time<vault[3]&&frame.time>=vault[3]);
+      if (vaultLanded||frame.ball?.[5]!==this.frame.ball?.[5]) sound('arenaGoal');
       if (frame.alert?.seq!==this.frame.alert?.seq) sound('arenaEvent');
       if (!this.reduced) this.effects(frame);
     }
@@ -275,6 +303,16 @@ export class ArenaStage {
     const own=this.frame.players[this.self];
     const points=box.querySelector('[data-arena-points]');
     if (points) points.textContent=own?Math.floor(own[3]):'—';
+    const first=box.querySelector('[data-star-first]');
+    if (first) {
+      if (own?.[3]>0) this.firstStar=true;
+      first.hidden=this.firstStar;
+    }
+    const doubled=this.frame.double>this.frame.time;
+    const blue=box.querySelector('[data-blue-star]');
+    const gold=box.querySelector('[data-gold-star]');
+    if (blue) blue.textContent=doubled?'+2':'+1';
+    if (gold) gold.textContent=doubled?'+6':'+3';
     const lead=box.querySelector('[data-arena-lead]');
     if (lead) {
       const top=this.frame.players.reduce((a,b,i)=>b[3]>this.frame.players[a][3]?i:a,0);
@@ -348,7 +386,7 @@ export class ArenaStage {
     const ownY=this.positions[this.self]?.y??field[this.self]?.[1]??h/2;
     const offsetX=camera?clamp(vw/2-ownX*scale,Math.min(0,vw-w*scale+24),24):(vw-w*scale)/2;
     const offsetY=camera?clamp(vh*.53-ownY*scale,Math.min(0,vh-h*scale+24),24):(vh-h*scale)/2;
-    this.screenPosition={x:offsetX+ownX*scale,y:offsetY+ownY*scale};
+    this.pointerView={x:ownX,y:ownY,left:offsetX,top:offsetY,scale,tap:this.starSeries};
     ctx.setTransform(dpr,0,0,dpr,0,0);
     ctx.fillStyle='#0e1940';ctx.fillRect(0,0,vw,vh);
     ctx.strokeStyle='#334e812d';ctx.lineWidth=1;ctx.beginPath();
@@ -362,6 +400,7 @@ export class ArenaStage {
     if (this.frame?.zone) this.drawZone(ctx,this.frame.zone);
     for (const hazard of this.frame?.hazards??[]) this.drawHazard(ctx,hazard,gameTime);
     for (const [id,x,y,worth] of this.frame?.stars??scenery.map((p,i)=>[i,...p])) this.drawStar(ctx,x,y,worth,time+id*61);
+    if (this.live&&this.starSeries) this.drawStarGuide(ctx,field[this.self]);
     this.drawPlayers(ctx,field,dt,gameTime);
     if (this.frame?.crown?.[2]===-1) crown(ctx,this.frame.crown[0],this.frame.crown[1]-6);
     this.drawEffects(ctx,dt);
@@ -439,9 +478,35 @@ export class ArenaStage {
   drawStar(ctx,x,y,worth,time) {
     const pulse=this.reduced?0:Math.sin(time/269)*2;
     const gold=worth===3;
-    circle(ctx,x,y,21+pulse);ctx.fillStyle=gold?'#ffe17b35':'#72fff436';ctx.fill();
-    spark(ctx,x,y,(gold?15:11)+pulse,4);ctx.fillStyle=gold?'#ffe27a':'#91fff0';ctx.fill();
+    circle(ctx,x,y,21+pulse);ctx.fillStyle=gold?'#ffe17b35':'#91cbff40';ctx.fill();
+    spark(ctx,x,y,(gold?17:13)+pulse,4);ctx.fillStyle=gold?'#ffe27a':'#a5dcff';ctx.fill();
     ctx.strokeStyle=gold?'#fff4bb':'#c4fff6';ctx.lineWidth=1.4;ctx.stroke();
+  }
+
+  drawStarGuide(ctx,own) {
+    if (!own||!this.frame) return;
+    const destination=this.controls.destination;
+    const target=destination?[destination.x,destination.y]:!this.firstStar?this.nearestStar(own):null;
+    if (!target) return;
+    const [x,y]=target;
+    ctx.save();
+    circle(ctx,x,y,destination?12:30);
+    ctx.strokeStyle=destination?'#e8fffc':'#ddf5ff';ctx.lineWidth=destination?3:2;
+    if (!destination) ctx.setLineDash([5,5]);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  nearestStar(own) {
+    let target=null,best=Infinity;
+    for (const [,x,y] of this.frame.stars) {
+      const distance=Math.hypot(x-own[0],y-own[1]);
+      if (distance<best) {
+        target=[x,y];
+        best=distance;
+      }
+    }
+    return target;
   }
 
   drawZone(ctx,[x,y,r]) {
@@ -492,7 +557,7 @@ export class ArenaStage {
       if (this.frame?.crown?.[2]===i) crown(ctx,x,y-radius-22);
       if (this.frame?.bomb?.[0]===i) showBomb(ctx,x,y-radius-24,this.frame.bomb[1],gameTime);
       ctx.textAlign='center';ctx.font=`${self?'900':'750'} 15px system-ui, sans-serif`;ctx.lineWidth=4;ctx.strokeStyle='#0d1737';ctx.fillStyle=self?'#f8ffb9':'#f0f5ff';
-      const name=[...meta.name].slice(0,12).join('');
+      const name=self&&this.starSeries?'你':[...meta.name].slice(0,12).join('');
       ctx.strokeText(name,x,y+radius+20,130);ctx.fillText(name,x,y+radius+20,130);
       if (self) {
         ctx.beginPath();ctx.moveTo(x-6,y-radius-11);ctx.lineTo(x+6,y-radius-11);ctx.lineTo(x,y-radius-5);
@@ -552,6 +617,14 @@ export class ArenaStage {
 
   objectiveTarget() {
     const frame=this.frame;
+    if (this.starSeries) {
+      const own=frame.players[this.self];
+      const vault=frame.vaults?.reduce((closest,entry)=>{
+        if (!closest||!own) return closest??entry;
+        return Math.hypot(entry[0]-own[0],entry[1]-own[1])<Math.hypot(closest[0]-own[0],closest[1]-own[1])?entry:closest;
+      },null);
+      if (vault) return {point:vault,color:'#ffeb91'};
+    }
     if (frame.zone) return {point:frame.zone,color:'#9bffce'};
     if (frame.crown) {
       const point=frame.crown[2]<0?frame.crown:frame.players[frame.crown[2]];

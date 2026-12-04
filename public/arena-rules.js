@@ -16,6 +16,21 @@ export const arenaPowers={
 
 export const arenaWorld={w:1320,h:820,radius:21};
 
+const starRounds=[
+  {name:'搶星開局',seconds:28,events:[[.33,'gold'],[.65,'gold']]},
+  {name:'金星空投',seconds:30,events:[[.26,'vault'],[.62,'vault']]},
+  {name:'衝刺搶星',seconds:30,events:[[.25,'rush'],[.49,'vault'],[.71,'rush']]},
+  {name:'雙區空投',seconds:30,events:[[.24,'twins'],[.62,'twins']]},
+  {name:'雙倍搶星',seconds:31,events:[[.24,'vault'],[.47,'double'],[.70,'gold']]},
+  {name:'金星滿場',seconds:31,events:[[.23,'gold'],[.46,'twins'],[.71,'double']]}
+];
+const starFinal={name:'決勝搶星',seconds:33,events:[[.20,'twins'],[.47,'gold'],[.68,'finale']]};
+
+export function starRoundFor(round,total) {
+  if (round===total&&total>1) return starFinal;
+  return starRounds[(round-1)%starRounds.length];
+}
+
 const platforms=[
   {name:'磁暴廣場',floor:'#284779',grid:'#36598e',edge:'#8ec5ff',
     walls:[[345,240,118,50],[857,530,118,50],[345,530,118,50],[857,240,118,50],[630,260,60,58],[630,502,60,58]],
@@ -34,7 +49,11 @@ const platforms=[
     points:[[660,410],[225,410],[1095,410],[675,133],[675,685]]}
 ];
 
-export const arenaLayouts=platforms;
+export const starArenaLayout=platforms.length;
+export const arenaLayouts=[...platforms,
+  {name:'星星廣場',floor:'#2c625f',grid:'#397a73',edge:'#9be6d3',walls:[],
+    points:[[660,410],[300,230],[1020,590],[1020,230],[300,590]]}
+];
 export const spawnPoints=Array.from({length:16},(_,i)=>{
   const angle=(i/16)*Math.PI*2;
   return [Math.round(660+460*Math.cos(angle)),Math.round(410+280*Math.sin(angle))];

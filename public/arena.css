@@ -193,6 +193,11 @@ body { background:#111d42; }
 .arena-event[data-kind=goal] { background:#c2f5ff; color:#14415b; border-color:#9ceeff; }
 .arena-bottom { position:absolute; left:14px; right:14px; bottom:max(14px,env(safe-area-inset-bottom)); display:grid; justify-items:center; gap:8px; }
 .arena-objective { max-width:625px; margin:auto; padding:5px 10px; border:1px solid #7c99ce; border-radius:8px; color:#f3faff; background:#12234eea; font-weight:760; text-align:center; font-size:.93rem; }
+.arena-objective.star-rule { display:flex; width:auto; max-width:100%; justify-content:center; gap:10px; padding:7px 10px; font-size:.84rem; white-space:nowrap; }
+.star-rule span:first-of-type { color:#afdfff; }
+.star-rule span:last-of-type { color:#ffe18a; }
+.star-rule b { font-variant-numeric:tabular-nums; }
+.star-first { margin:0; padding:4px 9px; border-radius:7px; color:#f4fffb; background:#0f3534ed; font-size:.79rem; text-align:center; }
 .arena-controls { position:relative; display:flex; align-items:center; justify-content:center; width:100%; gap:8px; }
 .arena-action-buttons { display:flex; align-items:center; gap:7px; }
 .arena-keyboard { padding:4px 8px; border:1px solid #789ad1; border-radius:7px; color:#e1f1ff; background:#142653de; font-size:.83rem; }

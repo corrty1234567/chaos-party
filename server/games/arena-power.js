@@ -11,14 +11,14 @@ export function arenaEffect(s,kind,point,r,now) {
 }
 
 export function supply(s,count,now,replace=false) {
-  if (!s.itemsEnabled) return;
+  if (!s.itemsEnabled||now<s.itemStart) return;
   const cap=Math.min(16,5+s.players.length);
   if (replace) s.crates.splice(0,Math.max(0,s.crates.length+count-cap));
   for (let i=0;i<count && s.crates.length<cap;i++) {
     const source=s.crates.length?safePoint(s):safePoint(s,{x:w/2,y:h/2},255);
     const same=s.crates.some(crate=>distance(crate,source)<64);
     if (same) continue;
-    if (!s.powerDeck.length) s.powerDeck=shuffle(order);
+    if (!s.powerDeck.length) s.powerDeck=shuffle(s.starRound?['shield','magnet','shock']:order);
     s.crates.push({...source,id:++s.crateId,power:s.powerDeck.pop(),until:now+16000});
   }
 }

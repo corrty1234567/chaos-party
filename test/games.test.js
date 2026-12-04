@@ -7,6 +7,7 @@ import { rankRound,board,awards } from '../server/results.js';
 import { catalog } from '../public/catalog.js';
 import { guideFor } from '../public/guides.js';
 import { arenaGames } from '../server/games/arena.js';
+import { starArenaLayout,starRoundFor } from '../public/arena-rules.js';
 
 const start=1_000_000;
 function players(n) {
@@ -15,6 +16,35 @@ function players(n) {
 function context(game,n=4,difficulty='normal') {
   return {players:players(n),difficulty,start,end:start+game.seconds*1000};
 }
+
+test('搶星大賽的金圈先倒數再落下金星，撿星只按當前標示計分',()=>{
+  const game=arenaGames['arena-stars'];
+  const ctx={...context(game,2),arenaLayout:starArenaLayout,starRound:starRoundFor(2,7)};
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  const [a]=s.players;
+  const event=start+Math.ceil((ctx.end-start)*.26);
+  s.now=start;
+  assert.equal(game.input(s,a.id,{x:100,y:0,dash:false},ctx,start,0),true);
+  const at=a.x;
+  s.nextStar=Infinity;
+  s.stars=[{id:++s.starCounter,x:at+51,y:a.y,worth:1}];
+  game.tick(s,ctx,start+5);
+  assert.equal(a.points,1);
+  Object.assign(a,{x:90,y:90});
+  game.tick(s,ctx,event);
+  assert.equal(game.frame(s).vaults.length,1);
+  const vault=s.vaults[0];
+  const stars=s.stars.length;
+  game.tick(s,ctx,vault.at-1);
+  assert.equal(s.stars.length,stars);
+  game.tick(s,ctx,vault.at);
+  assert.equal(game.frame(s).vaults.length,1);
+  assert.ok(s.stars.filter(star=>star.worth===3).length>=vault.count);
+  s.stars=[];
+  game.tick(s,ctx,vault.at+30);
+  assert.equal(game.frame(s).vaults.length,0);
+});
 
 test('競技場拒絕超範圍輸入，碰撞由伺服器扣分、掉星及限制衝刺',()=>{
   const game=arenaGames['arena-stars'];

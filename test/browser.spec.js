@@ -172,7 +172,7 @@ test('遊戲圖鑑可進入指定遊戲的真人對 AI 單輪練習',async t=>{
   await isVisible(page.getByRole('heading',{name:'CHAOS PARTY'}));
 });
 
-test('共享競技場同步鍵盤、手機拖曳、衝刺及自動與手動道具',async t=>{
+test('搶星大賽同步鍵盤、手機點地與拖曳、衝刺及道具',async t=>{
   const service=createPartyServer({scale:.48,tickRate:20});
   const url=await listen(service.server);
   t.after(()=>service.close());
@@ -209,10 +209,10 @@ test('共享競技場同步鍵盤、手機拖曳、衝刺及自動與手動道�
   await a.getByRole('button',{name:'我準備好了'}).click();
   await b.getByRole('button',{name:'我準備好了'}).tap();
   await a.getByRole('button',{name:'開始比賽'}).click();
-  await a.getByRole('button',{name:'進入競技場'}).click();
-  await b.getByRole('button',{name:'進入競技場'}).tap();
+  await isVisible(a.getByRole('heading',{name:'搶星開局'}));
   await isVisible(a.locator('.arena-live'));
   await isVisible(b.locator('.arena-stick'));
+  await isVisible(b.getByText('撿星星得分',{exact:true}));
   const aFrames=tracks.get(a),bFrames=tracks.get(b);
   const aStart=aFrames.find(m=>m.type==='state').room;
   const bStart=bFrames.find(m=>m.type==='state').room;
@@ -251,6 +251,11 @@ test('共享競技場同步鍵盤、手機拖曳、衝刺及自動與手動道�
   const moved=(frames,index,initial)=>frames.some(m=>m.type==='arena'&&Math.hypot(m.frame.players[index][0]-initial[0],m.frame.players[index][1]-initial[1])>22);
   assert.equal(moved(bFrames,own,ownStart),true);
   assert.equal(moved(aFrames,peer,theirStart),true);
+  const beforeTap=aFrames.findLast(m=>m.type==='arena').frame;
+  const tapStart=beforeTap.players[peer];
+  await b.touchscreen.tap(Math.round(viewport.width*(tapStart[0]<660?.85:.15)),Math.round(viewport.height*.46));
+  await new Promise(resolve=>setTimeout(resolve,560));
+  assert.equal(moved(aFrames.filter(m=>m.frame?.time>beforeTap.time),peer,tapStart),true);
   const beforeMouse=bFrames.findLast(m=>m.type==='arena').frame;
   const pointerStart=beforeMouse.players[own];
   await a.mouse.move(pointerStart[0]<660?1040:410,pointerStart[1]<410?612:295);
@@ -287,6 +292,17 @@ test('共享競技場同步鍵盤、手機拖曳、衝刺及自動與手動道�
     await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});
     await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'arena-desktop.png'),animations:'disabled'});
     await b.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'arena-mobile.png'),animations:'disabled'});
+  }
+  await isVisible(a.getByRole('button',{name:'前往下一輪'}),18000);
+  await a.getByRole('button',{name:'前往下一輪'}).click();
+  await b.getByRole('button',{name:'前往下一輪'}).tap();
+  await isVisible(a.getByRole('heading',{name:'金星空投'}));
+  await Promise.all([a,b].map(page=>isVisible(page.getByText('金星空投 · 跑向金圈！',{exact:true}))));
+  const drop=bFrames.findLast(m=>m.type==='arena'&&m.frame.vaults?.length);
+  assert.ok(drop);
+  assert.ok(aFrames.some(m=>m.type==='arena'&&m.frame.vaults?.[0]?.[3]===drop.frame.vaults[0][3]));
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'star-drop.png'),animations:'disabled'});
   }
 });
 

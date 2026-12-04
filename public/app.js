@@ -282,6 +282,11 @@ function setView(next,scroll=true) {
 }
 function updateSoundScene() {
   if (view!=='room'||!room) return setSoundScene('home');
+  if (room.phase==='play'&&room.starRound) {
+    const tracks=['arena-stars','arena-ball','arena-zone'];
+    const finale=room.round===room.settings.rounds&&room.settings.rounds>1;
+    return setSoundScene(finale?'arena-bomb':tracks[(room.round-1)%tracks.length]);
+  }
   if (room.phase==='play') return setSoundScene(room.game==='timer'?'silent':arenaModes[room.game]?room.game:catalog[room.game].category);
   const scene={lobby:'lobby',selection:'pick',roll:'silent',tutorial:'tutorial',countdown:'silent',result:'result',final:'final'}[room.phase];
   setSoundScene(scene??'home');
@@ -383,7 +388,7 @@ function show(title,markup,wide=false) {
 function showGameGuide(id,live=false,answer) {
   const arena=arenaModes[id];
   if (arena) {
-    show(arena.name,`${arenaGuide(arena,room?.settings.items??true,prefs.autoArenaItem)}${live?'':btn('和 AI 試玩','practice','primary dialog-action',`data-id="${id}"`)}`,true);
+    show(arena.name,`${arenaGuide(arena,room?.settings.items??true,prefs.autoArenaItem,Boolean(room?.starRound)||(!live&&id==='arena-stars'))}${live?'':btn('和 AI 試玩','practice','primary dialog-action',`data-id="${id}"`)}`,true);
     modalGuide={id,live};
     return;
   }
@@ -393,7 +398,7 @@ function showGameGuide(id,live=false,answer) {
   if (answer!==undefined) dialog.querySelector(`[data-key="guide-${answer}"]`)?.focus({preventScroll:true});
 }
 function gameplayHelp() {
-  show('競技場玩法',`${arenaGuide(arenaModes['arena-stars'],true,prefs.autoArenaItem)}${btn('試玩搶星亂鬥','practice','primary dialog-action','data-id="arena-stars"')}`,true);
+  show('搶星大賽玩法',`${arenaGuide(arenaModes['arena-stars'],true,prefs.autoArenaItem,true)}${btn('試玩搶星亂鬥','practice','primary dialog-action','data-id="arena-stars"')}`,true);
 }
 function applyPrefs() {
   document.documentElement.classList.toggle('reduced',prefs.reduced);
@@ -660,7 +665,13 @@ document.addEventListener('change',event=>{
   const field=event.target;
   if (field.name==='nickname'&&['home','invite'].includes(view)&&!dialog.open) formProfile();
   if (field.name==='rounds') field.form.querySelector('.custom-rounds').hidden=field.value!=='custom';
-  if (field.name==='mode'&&field.form?.dataset.form==='rules') field.form.querySelector('[data-classic-field]').hidden=field.value!=='classic';
+  if (['mode','arenaSet'].includes(field.name)&&field.form?.dataset.form==='rules') {
+    const form=field.form;
+    const arena=form.elements.mode.value==='arena';
+    form.querySelector('[data-classic-field]').hidden=arena;
+    form.querySelector('[data-arena-set]').hidden=!arena;
+    form.querySelector('[data-mode-selection]').hidden=arena&&form.elements.arenaSet.value==='stars';
+  }
   if (field.closest('.personal-settings')&&field.type==='checkbox') {
     prefs[field.name]=field.checked;
     applyPrefs();

@@ -74,6 +74,21 @@ function showPickup(ctx,[id,x,y,key],time,reduced) {
   ctx.restore();
 }
 
+function showVault(ctx,[x,y,r,at],now) {
+  const awaiting=now<at;
+  ctx.save();
+  disk(ctx,x,y,r);ctx.fillStyle=awaiting?'#ffd76d3d':'#ffd76d1a';ctx.fill();
+  ctx.lineWidth=awaiting?4:2;ctx.strokeStyle='#ffdf84';
+  if (awaiting) ctx.setLineDash([10,6]);
+  ctx.stroke();
+  ctx.font='900 19px system-ui, sans-serif';ctx.textAlign='center';
+  ctx.lineWidth=5;ctx.strokeStyle='#50371c';ctx.fillStyle='#fff2bd';
+  const label=awaiting?`空投 ${((at-now)/1000).toFixed(1)} 秒`:'搶金星';
+  ctx.strokeText(label,x,y-r+26);
+  ctx.fillText(label,x,y-r+26);
+  ctx.restore();
+}
+
 function showBall(ctx,[x,y,gx,gy,r],time,reduced) {
   ctx.save();
   disk(ctx,gx,gy,r);ctx.fillStyle='#ffd37228';ctx.fill();
@@ -112,6 +127,7 @@ export function drawArenaEffects(ctx,frame,now,time,reduced,ballVisual) {
     ctx.lineWidth=5;
     ctx.beginPath();ctx.roundRect(27,27,w-54,h-54,21);ctx.stroke();
   }
+  for (const vault of frame.vaults??[]) showVault(ctx,vault,now);
   for (const crate of frame.crates??[]) showPickup(ctx,crate,time,reduced);
   for (const [x,y,at] of frame.mines??[]) {
     ctx.save();ctx.translate(x,y);

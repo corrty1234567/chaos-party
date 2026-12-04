@@ -2,7 +2,14 @@ import { arenaModes,arenaLayouts } from './arena-rules.js';
 import { btn,esc } from './layout.js';
 import { clock,phaseGate,itemsPanel,roundView,roster,chat } from './game-view.js';
 
-export function arenaGuide(mode,withItems=true,autoItem=true) {
+export function arenaGuide(mode,withItems=true,autoItem=true,starSeries=false) {
+  if (starSeries) return `<p class="arena-rule">跑過星星就得分。比賽結束時，累計分數最高的人獲勝。</p>
+    <div class="arena-how">
+      <div><strong>✦ 藍星 +1 · 金星 +3</strong><span>金圈倒數結束會掉下金星，先跑過去搶。</span></div>
+      <div><strong>點星星就跑</strong><span>手機也可以拖曳，電腦也能用方向鍵或 WASD。</span></div>
+      <div><strong>想搶就衝</strong><span>點衝刺或按空白鍵，撞到人會掉一顆星。</span></div>
+      ${withItems?`<div><strong>彩色菱形是道具</strong><span>${autoItem?'跑過就撿，時機到了會自動使用。':'跑過就撿，按 E 或點道具使用。'}</span></div>`:''}
+    </div>`;
   return `<p class="arena-rule">${esc(mode.goal)}</p><p>${esc(mode.sub)}</p>
     <div class="arena-how">
       <div><strong>移動</strong><span>手機在地圖上拖曳 · 電腦按 <kbd>WASD</kbd>、方向鍵或用滑鼠按住地圖</span></div>
@@ -14,7 +21,7 @@ export function arenaGuide(mode,withItems=true,autoItem=true) {
 function toolbar(room,mode) {
   const playing=room.phase==='play';
   return `<div class="arena-toolbar">
-    <div class="arena-ident"><span aria-hidden="true">${mode?.icon??'✦'}</span><div><strong>${mode?.name??'混亂競技場'}${room.round===room.settings.rounds?' <b class="arena-finals-label">決勝輪</b>':''}</strong>${room.round?`<small>第 ${room.round} / ${room.settings.rounds} 輪 · ${arenaLayouts[room.arenaLayout].name}</small>`:''}</div></div>
+    <div class="arena-ident"><span aria-hidden="true">${mode?.icon??'✦'}</span><div><strong>${room.starRound??mode?.name??'混亂競技場'}${room.round===room.settings.rounds&&!room.starRound?' <b class="arena-finals-label">決勝輪</b>':''}</strong>${room.round?`<small>第 ${room.round} / ${room.settings.rounds} 輪 · ${arenaLayouts[room.arenaLayout].name}</small>`:''}</div></div>
     <div class="arena-tools">
       ${playing?btn('玩法','live-guide','secondary',`data-id="${mode.id}"`)+btn('選單','arena-menu','secondary'):
         btn('全螢幕','fullscreen','secondary')+btn('離開房間','leave','secondary')}
@@ -33,7 +40,7 @@ function arenaLobby(room,self,showChat) {
     ${toolbar(room)}
     <div class="arena-lobby-grid">
       <div class="arena-panel lobby-rail">
-        <div class="lobby-rail-title"><h1>派對房間</h1><span>${room.settings.rounds} 輪${room.locked?' · 已上鎖':''}</span></div>
+        <div class="lobby-rail-title"><h1>派對房間</h1><span>${room.settings.arenaSet==='stars'?'搶星大賽 · ':''}${room.settings.rounds} 輪${room.locked?' · 已上鎖':''}</span></div>
         ${room.practice?'':btn(`<span><small>房間代碼</small><strong class="room-code">${room.code}</strong></span><span class="lobby-copy">複製邀請連結</span>`,'copy','invite-link-button wide')}
         <div class="lobby-ready">
           <div><strong>${ready} / ${players.length} 已準備</strong><span>${waiting}</span></div>
@@ -68,7 +75,8 @@ function hud(room,self,autoItem) {
     <div class="arena-meters"><div><small>${playing?'本輪分數':'觀戰中'}</small><strong data-arena-points>—</strong></div><div class="arena-time"><small>剩餘時間</small>${clock(room.deadline,'arena-play')}</div><div><small>目前領先</small><strong data-arena-lead>等你先得分</strong></div></div>
     <p class="arena-event" data-arena-event hidden></p>
     <div class="arena-bottom">
-      <p class="arena-objective">${esc(mode.goal)}</p>
+      ${room.starRound?`<div class="arena-objective star-rule"><strong>撿星星得分</strong><span>藍星 <b data-blue-star>+1</b></span><span>金星 <b data-gold-star>+3</b></span></div>
+        ${playing?'<p class="star-first" data-star-first>點星星就跑，也可以拖曳或按方向鍵</p>':''}`:`<p class="arena-objective">${esc(mode.goal)}</p>`}
       ${playing?`<div class="arena-controls">
         <div class="arena-stick" aria-hidden="true"><i></i><span>拖曳移動</span></div>
         <span class="arena-keyboard"><kbd>WASD</kbd> 或方向鍵移動</span>
@@ -96,10 +104,10 @@ export function arenaRoom(room,self,showChat,autoItem) {
   if (room.phase==='roll') center=`<section class="arena-panel arena-quick"><span class="arena-large-icon" aria-hidden="true">${mode.icon}</span><h2>${mode.name}</h2><p>${mode.sub}</p></section>`;
   else if (room.phase==='tutorial') center=`<section class="arena-panel arena-intro">
     <div class="arena-intro-title"><span class="arena-large-icon" aria-hidden="true">${mode.icon}</span><div><p class="arena-eyebrow">${arenaLayouts[room.arenaLayout].name} · ${room.round===room.settings.rounds?'決勝輪 · ':''}${room.multiplier}× 積分</p><h2>${mode.name}</h2></div>${clock(room.deadline,'tutorial')}</div>
-    ${arenaGuide(mode,room.settings.items,autoItem)}
+    ${arenaGuide(mode,room.settings.items,autoItem,Boolean(room.starRound))}
     ${phaseGate(room,'進入競技場','✓ 等其他玩家')}
   </section>`;
-  else if (room.phase==='countdown') center=`<section class="arena-panel arena-quick"><h2>${mode.name}</h2>${clock(room.deadline,'countdown')}<p>${mode.sub}</p></section>`;
+  else if (room.phase==='countdown') center=`<section class="arena-panel arena-quick"><h2>${room.starRound??mode.name}</h2>${clock(room.deadline,'countdown')}<p>${room.starRound?'撿星星得分 · 藍星 +1 · 金星 +3':mode.sub}</p></section>`;
   else if (room.phase==='selection') {
     const chooser=room.people.find(p=>p.id===room.chooser);
     const allowed=!self.spectator&&(!chooser||chooser.id===self.id);

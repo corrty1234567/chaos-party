@@ -13,7 +13,7 @@ export function rankRound(players,result,multiplier,round) {
     const raw=result.scores[ordered[start].id];
     while (end<ordered.length && result.scores[ordered[end].id]===raw) end++;
     const rank=(start+1+end)/2;
-    const base=result.noPoints?0:Math.round(20+80*(players.length-rank)/Math.max(1,players.length-1));
+    const base=result.noPoints?0:result.scoring==='raw'?raw:Math.round(20+80*(players.length-rank)/Math.max(1,players.length-1));
     for (const p of ordered.slice(start,end)) {
       const effects=p.effects.filter(effect=>effect.round===round).map(effect=>effect.id);
       let points=Math.round(base*multiplier*(effects.includes('double')?2:1)*(effects.includes('underdog')?1.5:1));

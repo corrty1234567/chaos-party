@@ -230,31 +230,59 @@ test('多人標準教學在未全員確認時保留 42 秒',()=>{
   assert.equal(room.phase,'countdown');
 });
 
-test('預設競技場打滿七輪、前五輪不重複，最後兩輪倍率提高',()=>{
+test('搶星大賽直接倒數，打滿七輪並提高最後兩輪倍率',()=>{
   const {engine,room,advance}=roomFixture();
   assert.equal(room.settings.rounds,7);
   engine.receive('a',{type:'settings',values:{chaos:false}});
   engine.receive('a',{type:'ready'});
   engine.receive('b',{type:'ready'});
   engine.receive('a',{type:'start'});
-  const games=[];
+  const roundNames=[];
   const multipliers=[];
   for (let i=0;i<7;i++) {
-    assert.equal(room.phase,'roll');
-    games.push(room.game);
+    assert.equal(room.phase,'countdown');
+    assert.equal(room.game,'arena-stars');
+    roundNames.push(room.starRound.name);
     multipliers.push(room.multiplier);
+    const startsAt=room.deadline;
+    advance(startsAt);
+    assert.equal(room.phase,'play');
+    const state=room.gameState;
+    const player=state.players[0];
+    state.stars=[{id:1,x:player.x+43,y:player.y,worth:3}];
+    state.nextStar=Infinity;
+    engine.receive('a',{type:'input',round:room.round,stage:0,value:{x:100,y:0,dash:false}});
+    advance(startsAt+30);
+    assert.equal(player.points,3);
+    advance(room.deadline);
+    assert.equal(room.phase,'result');
+    advance(room.deadline);
+  }
+  assert.equal(room.phase,'final');
+  assert.equal(room.final.rounds,7);
+  assert.equal(new Set(roundNames).size,7);
+  assert.deepEqual(multipliers,[1,1,1,1,1,1.5,2]);
+  assert.equal(room.final.ranking[0].score,26);
+});
+
+test('房主仍可選擇混合競技場，前五輪會輪遍五款玩法',()=>{
+  const {engine,room,advance}=roomFixture();
+  engine.receive('a',{type:'settings',values:{arenaSet:'mixed',chaos:false}});
+  engine.receive('a',{type:'ready'});
+  engine.receive('b',{type:'ready'});
+  engine.receive('a',{type:'start'});
+  const games=new Set();
+  for (let i=0;i<5;i++) {
+    assert.equal(room.phase,'roll');
+    games.add(room.game);
+    assert.equal(room.starRound,null);
     for (const phase of ['tutorial','countdown','play','result']) {
       advance(room.deadline);
       assert.equal(room.phase,phase);
     }
     advance(room.deadline);
   }
-  assert.equal(room.phase,'final');
-  assert.equal(room.final.rounds,7);
-  assert.equal(new Set(games.slice(0,5)).size,5);
-  assert.equal(games[0],'arena-stars');
-  assert.equal(games[6],'arena-stars');
-  assert.deepEqual(multipliers,[1,1,1,1,1,1.5,2]);
+  assert.equal(games.size,5);
 });
 
 test('兩名玩家與觀眾收到同一張共享地圖，移動與斷線由伺服器同步',async t=>{
@@ -269,9 +297,7 @@ test('兩名玩家與觀眾收到同一張共享地圖，移動與斷線由伺�
   await a.ack(a.send('ready'));
   await b.ack(b.send('ready'));
   await a.ack(a.send('start'));
-  await b.state(r=>r.phase==='tutorial'&&r.game==='arena-stars');
-  await a.ack(a.send('advance',{round:1,phase:'tutorial'}));
-  await b.ack(b.send('advance',{round:1,phase:'tutorial'}));
+  await b.state(r=>r.phase==='countdown'&&r.game==='arena-stars');
   const startA=await a.state(r=>r.phase==='play');
   const startB=await b.state(r=>r.phase==='play');
   const watch=await spectator.state(r=>r.phase==='play');

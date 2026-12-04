@@ -58,7 +58,7 @@ export function home(p,code,status,canResume) {
   return `<div class="arcade-menu">
     <section class="arcade-intro">
       <div class="arcade-logotype"><h1 aria-label="CHAOS PARTY">CHAOS<br><em>PARTY<span>.</span></em></h1><p>混亂派對</p></div>
-      <p class="arcade-tagline">2～16 人同場亂鬥 · 預設 7 輪</p>
+      <p class="arcade-tagline">2～16 人同場搶星 · 7 輪決勝</p>
       <p class="connection-line"><i class="${status}"></i><span id="connection-text">${statusText(status)}</span></p>
       <div class="arena-panel arcade-entry">
         <div class="entry-profile">
@@ -105,11 +105,12 @@ export function settingsForm(s) {
   return `<form class="rules-form" data-form="rules">
     <div class="form-grid">
     ${select('mode','對戰方式',[['arena','即時共享競技場'],['classic','經典迷你遊戲']],s)}
+    <div data-arena-set ${s.mode==='arena'?'':'hidden'}>${select('arenaSet','競技場賽制',[['stars','搶星大賽'],['mixed','混合競技場']],s)}</div>
     ${select('max','最大玩家人數',Array.from({length:15},(_,i)=>[i+2,`${i+2} 人`]),s)}
     <label>比賽回合<select name="rounds">${opts([...preset.map(n=>[n,`${n} 輪`]),['custom','自訂']],preset.includes(s.rounds)?s.rounds:'custom')}</select></label>
     <label class="custom-rounds" ${preset.includes(s.rounds)?'hidden':''}>自訂回合數<input name="customRounds" value="${s.rounds}" type="number" min="3" max="50"></label>
     <div data-classic-field ${s.mode==='arena'?'hidden':''}>${select('category','遊戲類型',[['all','全部類型'],...Object.entries(categories).map(([key,val])=>[key,val.name])],s)}</div>
-    ${select('selection','遊戲選擇',[['random','隨機'],['manual','房主手動'],['vote','玩家投票']],s)}
+    <div data-mode-selection ${s.mode==='arena'&&s.arenaSet==='stars'?'hidden':''}>${select('selection','遊戲選擇',[['random','隨機'],['manual','房主手動'],['vote','玩家投票']],s)}</div>
     ${select('difficulty','遊戲難度',[['easy','簡單'],['normal','普通'],['hard','困難']],s)}
     ${select('multiplier','積分倍率',[['fixed','固定'],['rising','後兩輪 1.5×／2×']],s)}
     ${select('pace','遊戲節奏',[['fast','快速'],['standard','標準'],['relaxed','悠閒']],s)}

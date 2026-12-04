@@ -2,12 +2,14 @@ import { randomUUID,randomBytes } from 'node:crypto';
 import { avatars,colors,categories,defaults,reactions,stickers,items } from '../public/catalog.js';
 import { games as classicGames } from './games/index.js';
 import { arenaGames } from './games/arena.js';
-import { arenaLayouts } from '../public/arena-rules.js';
+import { starArenaLayout,starRoundFor } from '../public/arena-rules.js';
 import { int,pick,shuffle } from './games/common.js';
 import { board,rankRound,awards } from './results.js';
 
 const phases={selection:23000,roll:2400,tutorial:42000,countdown:3000,result:20000};
 const arenaPhases={selection:16000,roll:850,tutorial:17000,countdown:3000,result:8000};
+const isStarSeries=room=>room.settings.mode==='arena'&&room.settings.arenaSet==='stars';
+const roundLayout=room=>isStarSeries(room)?starArenaLayout:((room.arenaLayout??0)+Math.max(0,room.round-1))%starArenaLayout;
 const games={...classicGames,...arenaGames};
 const pace={fast:.78,standard:1,relaxed:1.16};
 const difficulties=['easy','normal','hard'];
@@ -33,7 +35,7 @@ function player(input,now,extra={}) {
 function settings(input) {
   if (!input || typeof input!=='object') fail('設定格式錯誤。');
   const clean={};
-  const values={mode:['arena','classic'],category:['all',...Object.keys(categories)],selection:['random','manual','vote'],difficulty:difficulties,multiplier:['fixed','rising'],pace:Object.keys(pace)};
+  const values={mode:['arena','classic'],arenaSet:['stars','mixed'],category:['all',...Object.keys(categories)],selection:['random','manual','vote'],difficulty:difficulties,multiplier:['fixed','rising'],pace:Object.keys(pace)};
   for (const [key,value] of Object.entries(input)) {
     if (!own(defaults,key)) continue;
     if (key==='max' && Number.isInteger(value) && value>=2 && value<=16) clean[key]=value;
@@ -86,6 +88,7 @@ export class Rooms {
       if (room.practice) {
         room.settings={...room.settings,max:4,rounds:message.game?1:3,multiplier:'fixed'};
         if (message.game && classicGames[message.game]) room.settings.mode='classic';
+        if (message.game&&message.game!=='arena-stars') room.settings.arenaSet='mixed';
         if (room.settings.mode==='classic') Object.assign(room.settings,{chaos:false,items:false});
         room.practiceGame=message.game;
         this.addBot(room,now);
@@ -314,7 +317,7 @@ export class Rooms {
     room.lastTrivia=null;
     room.categoryCount={};
     room.learnedArenas=new Set();
-    room.arenaLayout=int(0,arenaLayouts.length-1);
+    room.arenaLayout=int(0,starArenaLayout-1);
     room.lastArenaFrame=null;
     room.usedGames.clear();
     this.prepare(room,now);
@@ -333,6 +336,15 @@ export class Rooms {
     room.round++;
     room.mods=room.next;
     room.next={};
+    room.starRound=isStarSeries(room)?starRoundFor(room.round,room.settings.rounds):null;
+    if (room.starRound) {
+      this.roll(room,'arena-stars',now);
+      if (!room.practice) {
+        room.phase='countdown';
+        room.deadline=now+this.ms(room,'countdown');
+      }
+      return;
+    }
     if (room.settings.mode==='arena'&&room.usedGames.size>=Object.keys(arenaGames).length) {
       room.usedGames.clear();
       room.usedGames.add(room.game);
@@ -371,6 +383,7 @@ export class Rooms {
   }
 
   ms(room,phase) {
+    if (room.starRound&&phase==='result') return Math.round(5200*pace[room.settings.pace]*this.scale);
     const timings=room.settings.mode==='arena'?arenaPhases:phases;
     const delay=phase==='tutorial'&&room.settings.mode==='arena'&&room.learnedArenas.has(room.game)?8500:timings[phase];
     return Math.round(delay*pace[room.settings.pace]*this.scale);
@@ -408,11 +421,11 @@ export class Rooms {
     if (game.arena) room.learnedArenas.add(room.game);
     room.categoryCount[game.category]=(room.categoryCount[game.category]??0)+1;
     const level=room.mods.hard?Math.min(2,difficulties.indexOf(room.settings.difficulty)+1):difficulties.indexOf(room.settings.difficulty);
-    const seconds=Math.min(90,Math.max(15,game.seconds*pace[room.settings.pace]*[1.1,1,.9][level]));
+    const seconds=Math.min(90,Math.max(15,(room.starRound?.seconds??game.seconds)*pace[room.settings.pace]*[1.1,1,.9][level]));
     room.deadline=now+Math.ceil(seconds*1000*this.scale);
     room.context={
       players:room.match,start:now,end:room.deadline,difficulty:difficulties[level],lastTrivia:room.lastTrivia,
-      arenaLayout:(room.arenaLayout+room.round-1)%arenaLayouts.length,
+      arenaLayout:roundLayout(room),starRound:room.starRound,opening:room.round===1,
       items:room.settings.items,chaos:room.settings.chaos,final:room.round===room.settings.rounds,
       rememberTrivia:question=>{room.lastTrivia=question;},
       hasEffect:(id,e)=>room.match.find(p=>p.id===id).effects.some(x=>x.id===e&&x.round>=room.round),
@@ -445,13 +458,13 @@ export class Rooms {
       if (room.round===1) p.firstRank=current;
       if (old>current && room.round>1) p.stats.rise=Math.max(old-current,p.stats.rise??0);
       p.effects=p.effects.filter(x=>x.round>room.round);
-      if (!p.bot && room.settings.items && row.rank!==null && !result.noPoints && (row.rank===1||room.round%2===0) && p.inventory.length<3) {
+      if (!room.starRound&&!p.bot&&room.settings.items&&row.rank!==null&&!result.noPoints&&(row.rank===1||room.round%2===0)&&p.inventory.length<3) {
         p.inventory.push(pick(Object.keys(items).filter(id=>!game.arena||id!=='reroll')));
       }
     }
     const spotlight=rows.find(x=>x.rank!==null);
     room.result={rows,previous,notes:[...result.notes],spotlight:spotlight&&!result.noPoints?room.match.find(p=>p.id===spotlight.id).name:null,event:null};
-    if (room.round<room.settings.rounds&&room.settings.chaos) this.chaos(room);
+    if (!room.starRound&&room.round<room.settings.rounds&&room.settings.chaos) this.chaos(room);
     game.cleanup(room.gameState);
     room.gameState=null;
     room.context=null;
@@ -604,7 +617,7 @@ export class Rooms {
     return {
       type:'state',serverNow:this.now(),room:{
         code:room.code,host:room.host,locked:room.locked,practice:room.practice,phase,deadline:room.deadline,
-        matchId:room.matchId,arenaLayout:room.arenaLayout===undefined?0:(room.arenaLayout+Math.max(0,room.round-1))%arenaLayouts.length,
+        matchId:room.matchId,arenaLayout:roundLayout(room),starRound:phase==='lobby'?null:room.starRound?.name,
         people,settings:room.settings,round:room.round,game:phase==='lobby'?null:room.game,multiplier:room.multiplier,
         effectiveDifficulty:room.mods?.hard?difficulties[Math.min(2,difficulties.indexOf(room.settings.difficulty)+1)]:room.settings.difficulty,
         hidden,ranking,chat:room.chat,options:phase==='selection'?room.options:[],chooser:phase==='selection'?room.chooser:null,

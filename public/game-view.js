@@ -72,7 +72,7 @@ export function phaseGate(room,label,waiting) {
 }
 function resultView(room) {
   const people=room.ranking;
-  return `<section class="panel round-result page-enter"><div class="round-top"><div><span class="eyebrow"><i></i> 第 ${room.round} 輪結算</span><h2>${(arenaModes[room.game]??catalog[room.game]).name}</h2></div>${clock(room.deadline,'result')}</div>
+  return `<section class="panel round-result page-enter"><div class="round-top"><div><span class="eyebrow"><i></i> 第 ${room.round} 輪結算${room.starRound&&room.multiplier>1?` · 星分 ×${room.multiplier}`:''}</span><h2>${room.starRound??(arenaModes[room.game]??catalog[room.game]).name}</h2></div>${clock(room.deadline,'result')}</div>
   ${room.result.spotlight?`<p class="spotlight">✦ 本輪領先 · ${esc(room.result.spotlight)}</p>`:''}
   ${room.result.event?`<div class="chaos-event"><b>⚡ ${esc(room.result.event.name)}</b><span>${esc(room.result.event.description)}</span></div>`:''}
   <div class="result-table" role="table" aria-label="本輪積分">
