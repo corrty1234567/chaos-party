@@ -31,10 +31,17 @@ async function serve(request,response) {
 
 export function createPartyServer(options={}) {
   const origins = (options.origins??process.env.ALLOWED_ORIGINS??'').split(',').map(value=>value.trim()).filter(Boolean);
+  let lastArenaUpdate,lastArenaMessage;
   const roomEngine=new Rooms({...options,send(socket,data) {
     if (socket.readyState!==WebSocket.OPEN) return;
     if (socket.bufferedAmount>512*1024) return socket.terminate();
-    socket.send(JSON.stringify(data));
+    if (data.type!=='arena') return socket.send(JSON.stringify(data));
+    if (socket.bufferedAmount>32*1024) return;
+    if (lastArenaUpdate!==data) {
+      lastArenaUpdate=data;
+      lastArenaMessage=JSON.stringify(data);
+    }
+    socket.send(lastArenaMessage);
   },drop:socket=>socket.close(4001,'Session moved')});
   const server=createServer(serve);
   const sockets=new WebSocketServer({noServer:true,maxPayload:8*1024,perMessageDeflate:false});
@@ -82,7 +89,7 @@ export function createPartyServer(options={}) {
       roomEngine.receive(socket,message);
     });
   });
-  const timer=setInterval(()=>roomEngine.tick(),options.tickRate??45);
+  const timer=setInterval(()=>roomEngine.tick(),options.tickRate??20);
   const ping=setInterval(()=>{for (const socket of sockets.clients) socket.pulse();},2000);
   timer.unref();
   ping.unref();

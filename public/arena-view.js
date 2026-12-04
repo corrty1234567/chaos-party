@@ -6,6 +6,7 @@ export function arenaGuide(mode,withItems=true,autoItem=true,starSeries=false) {
   if (starSeries) return `<p class="arena-rule">跑過星星就得分。比賽結束時，累計分數最高的人獲勝。</p>
     <div class="arena-how">
       <div><strong>✦ 藍星 +1 · 金星 +3</strong><span>金圈倒數結束會掉下金星，先跑過去搶。</span></div>
+      <div><strong>✦ 星核 +10</strong><span>快結束時留意場上的星核倒數，只有一個人能拿到。</span></div>
       <div><strong>點星星就跑</strong><span>手機也可以拖曳，電腦也能用方向鍵或 WASD。</span></div>
       <div><strong>想搶就衝</strong><span>點衝刺或按空白鍵，撞到人會掉一顆星。</span></div>
       ${withItems?`<div><strong>彩色菱形是道具</strong><span>${autoItem?'跑過就撿，時機到了會自動使用。':'跑過就撿，按 E 或點道具使用。'}</span></div>`:''}

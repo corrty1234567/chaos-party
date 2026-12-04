@@ -55,6 +55,7 @@ let joinPending=false;
 const arenaStage=new ArenaStage(document.querySelector('#arena-world'),{
   canPlay:()=>view==='room'&&connection==='open'&&!dialog.open,
   autoItem:()=>prefs.autoArenaItem,
+  serverNow:()=>Date.now()+offset,
   send:value=>{
     if (socket?.readyState===WebSocket.OPEN && room?.phase==='play' && room.screen.arena) {
       socket.send(JSON.stringify({type:'input',round:room.round,stage:0,value}));
@@ -208,6 +209,7 @@ function connect() {
 function schedule() {
   clearInterval(syncTimer);
   arenaStage.controls.reset();
+  arenaStage.resetConnection();
   notes.clear();
   joinPending=false;
   updateConnection('offline');

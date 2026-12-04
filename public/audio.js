@@ -60,6 +60,7 @@ const cues={
   arenaBoom:{notes:[54,49,41,37],voice:'sawtooth',size:.11,gap:.035},
   arenaPass:{notes:[63,75,73],voice:'square',size:.058,gap:.024},
   arenaGoal:{notes:[67,72,76,79,84,91],voice:'triangle',size:.131,gap:.048},
+  arenaCore:{notes:[48,60,72,76,84,88,96],voice:'triangle',size:.15,gap:.045},
   error:{notes:[61,54],voice:'triangle',size:.069}
 };
 

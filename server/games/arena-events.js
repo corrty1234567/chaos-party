@@ -1,4 +1,4 @@
-import { arenaWorld } from '../../public/arena-rules.js';
+import { arenaCorePoints,arenaWorld } from '../../public/arena-rules.js';
 import { int,pick,shuffle } from './common.js';
 import { distance,safePoint } from './arena-geometry.js';
 import { supply } from './arena-power.js';
@@ -9,6 +9,20 @@ const eventDeck=['meteor','special','turbo','crates','storm','wind','rapid','dou
 
 export function announce(s,kind,label,now) {
   s.alert={kind,label,seq:++s.alertCounter,until:now+2200};
+}
+
+export function tickStarCore(s,now,sprinkle) {
+  if (!s.starRound||!s.chaosEnabled||now>=s.end) return;
+  const progress=(now-s.start)/(s.end-s.start);
+  if (!s.core&&progress>=.72&&progress<.90) {
+    const [x,y]=pick(s.layout.points);
+    s.core={x,y,at:now+Math.min(2500,(s.end-now)/2),released:false,claimed:false};
+    announce(s,'core',`星核倒數 · 搶到就拿 +${arenaCorePoints}`,now);
+  } else if (s.core&&!s.core.released&&now>=s.core.at) {
+    sprinkle(s,1,arenaCorePoints,s.core,0);
+    s.core.released=true;
+    announce(s,'core',`星核已落地 · +${arenaCorePoints}！`,now);
+  }
 }
 
 function tickStarRound(s,now,sprinkle) {

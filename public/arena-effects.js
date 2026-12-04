@@ -1,4 +1,4 @@
-import { arenaPowers,arenaWorld } from './arena-rules.js';
+import { arenaCorePoints,arenaPowers,arenaWorld } from './arena-rules.js';
 
 const {w,h}=arenaWorld;
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
@@ -89,6 +89,34 @@ function showVault(ctx,[x,y,r,at],now) {
   ctx.restore();
 }
 
+function showCore(ctx,[x,y,at,released],now,reduced) {
+  ctx.save();
+  ctx.translate(x,y);
+  const ripple=!reduced&&released?5*Math.sin(now/95):0;
+  const size=(released?72:88)+ripple;
+  disk(ctx,0,0,size);
+  ctx.fillStyle='#ff9a4548';
+  ctx.fill();
+  ctx.strokeStyle='#ffe590';
+  ctx.lineWidth=3;
+  ctx.setLineDash(released?[]:[7,8]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  disk(ctx,0,0,size+10);
+  ctx.lineWidth=1.5;
+  ctx.strokeStyle='#ffab65a8';
+  ctx.stroke();
+  ctx.textAlign='center';
+  ctx.fillStyle='#fff1a1';
+  ctx.font='950 22px system-ui, sans-serif';
+  ctx.lineWidth=6;
+  ctx.strokeStyle='#23174f';
+  const title=released?`星核 +${arenaCorePoints}`:`星核 ${(Math.max(0,at-now)/1000).toFixed(1)} 秒`;
+  ctx.strokeText(title,0,-size-16);
+  ctx.fillText(title,0,-size-16);
+  ctx.restore();
+}
+
 function showBall(ctx,[x,y,gx,gy,r],time,reduced) {
   ctx.save();
   disk(ctx,gx,gy,r);ctx.fillStyle='#ffd37228';ctx.fill();
@@ -108,7 +136,7 @@ function showPulse(ctx,[kind,x,y,r,until],now) {
   ctx.save();
   ctx.globalAlpha=(1-progress)*.72;
   disk(ctx,x,y,Math.max(6,r*(.18+progress*.82)));
-  ctx.strokeStyle=arenaPowers[kind]?.color??(explosive?'#ffe193':'#9fffea');
+  ctx.strokeStyle=arenaPowers[kind]?.color??(['core','impact'].includes(kind)?(kind==='core'?'#ffcf58':'#ff79ae'):explosive?'#ffe193':'#9fffea');
   ctx.lineWidth=explosive?9:5;
   ctx.stroke();
   if (explosive) {
@@ -128,6 +156,7 @@ export function drawArenaEffects(ctx,frame,now,time,reduced,ballVisual) {
     ctx.beginPath();ctx.roundRect(27,27,w-54,h-54,21);ctx.stroke();
   }
   for (const vault of frame.vaults??[]) showVault(ctx,vault,now);
+  if (frame.core) showCore(ctx,frame.core,now,reduced);
   for (const crate of frame.crates??[]) showPickup(ctx,crate,time,reduced);
   for (const [x,y,at] of frame.mines??[]) {
     ctx.save();ctx.translate(x,y);

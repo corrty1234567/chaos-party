@@ -15,6 +15,7 @@ export const arenaPowers={
 };
 
 export const arenaWorld={w:1320,h:820,radius:21};
+export const arenaCorePoints=10;
 
 const starRounds=[
   {name:'搶星開局',seconds:28,events:[[.33,'gold'],[.65,'gold']]},
@@ -51,7 +52,7 @@ const platforms=[
 
 export const starArenaLayout=platforms.length;
 export const arenaLayouts=[...platforms,
-  {name:'星星廣場',floor:'#2c625f',grid:'#397a73',edge:'#9be6d3',walls:[],
+  {name:'星爆競技場',floor:'#1d3478',grid:'#4165a4',edge:'#80f4ff',walls:[],
     points:[[660,410],[300,230],[1020,590],[1020,230],[300,590]]}
 ];
 export const spawnPoints=Array.from({length:16},(_,i)=>{

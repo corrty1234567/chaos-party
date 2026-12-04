@@ -176,12 +176,14 @@ body { background:#111d42; }
 .arena-live { position:fixed; inset:0; z-index:2; touch-action:none; pointer-events:none; color:#f3f9ff; }
 .arena-live[data-arena-playable] { pointer-events:auto; user-select:none; }
 .arena-live .arena-toolbar { position:absolute; top:max(12px,env(safe-area-inset-top)); left:13px; right:13px; align-items:start; }
+.arena-live .arena-ident { border-color:#77daff88; background:#181b40f2; }
+.arena-live .arena-ident>span { color:#13213b; background:#b3faff; }
 .arena-live button { pointer-events:auto; }
-.arena-meters { position:absolute; top:77px; left:50%; transform:translateX(-50%); display:flex; border:1px solid #8fa8d7; border-radius:10px; background:#172b59f1; box-shadow:0 4px 0 #111b3b; }
+.arena-meters { position:absolute; top:77px; left:50%; transform:translateX(-50%); display:flex; border:1px solid #7ac8e9; border-bottom:3px solid #61c2e4; border-radius:11px; background:#151b43f5; box-shadow:0 5px 15px #0b112d70; }
 .arena-meters>div { display:flex; flex-direction:column; justify-content:center; min-width:82px; min-height:47px; padding:5px 12px; text-align:center; white-space:nowrap; }
 .arena-meters>div+div { border-left:1px solid #7896c46e; }
 .arena-meters small { color:#c7ddfc; font-weight:700; font-size:.73rem; }
-.arena-meters strong { color:#f1ffbc; font-size:1.18rem; line-height:1.2; }
+.arena-meters strong { color:#e8ff85; font-size:1.28rem; line-height:1.2; font-variant-numeric:tabular-nums; }
 .arena-meters [data-arena-lead] { overflow:hidden; max-width:170px; text-overflow:ellipsis; font-size:.9rem; }
 .arena-meters .clock { background:transparent; color:#fff; border:none; min-height:auto; padding:0; justify-content:center; font-size:1.23rem; }
 .arena-meters .clock.urgent { color:#ffb1c0; }
@@ -191,6 +193,7 @@ body { background:#111d42; }
 .arena-event[data-kind=zone] { background:#d1ffde; color:#1b5b43; border-color:#83edbc; }
 .arena-event[data-kind=storm],.arena-event[data-kind=final] { background:#fbd7a5; color:#65382d; border-color:#ffd7a9; }
 .arena-event[data-kind=goal] { background:#c2f5ff; color:#14415b; border-color:#9ceeff; }
+.arena-event[data-kind=core] { color:#3a2143; background:#ffdc71; border-color:#fff1ae; box-shadow:0 3px 0 #a45962,0 0 26px #ffd26e68; }
 .arena-bottom { position:absolute; left:14px; right:14px; bottom:max(14px,env(safe-area-inset-bottom)); display:grid; justify-items:center; gap:8px; }
 .arena-objective { max-width:625px; margin:auto; padding:5px 10px; border:1px solid #7c99ce; border-radius:8px; color:#f3faff; background:#12234eea; font-weight:760; text-align:center; font-size:.93rem; }
 .arena-objective.star-rule { display:flex; width:auto; max-width:100%; justify-content:center; gap:10px; padding:7px 10px; font-size:.84rem; white-space:nowrap; }
@@ -208,9 +211,9 @@ body { background:#111d42; }
 .arena-stick[data-floating] { position:fixed; left:var(--stick-x); top:var(--stick-y); display:grid; transform:translate(-50%,-50%); }
 .arena-stick[data-floating] span { visibility:hidden; }
 .arena-dash { position:relative; min-width:77px; min-height:45px; display:grid; place-content:center; overflow:hidden; padding:5px 9px; border:1px solid #a9b4dc; border-radius:10px; color:#dfedff; background:#273760; box-shadow:0 3px 0 #091329; isolation:isolate; touch-action:none; }
-.arena-dash::after { content:''; position:absolute; z-index:-1; inset:auto 0 0; height:var(--charge,100%); background:#5a76b2; }
+.arena-dash::after { content:''; position:absolute; z-index:-1; inset:0; transform:scaleY(var(--charge,1)); transform-origin:bottom; background:#5a76b2; }
 .arena-dash[data-ready=true] { color:#18352c; border-color:#a5f8dc; }
-.arena-dash[data-ready=true]::after { background:#b2f9d6; }
+.arena-dash[data-ready=true]::after { background:#dcfa83; }
 .arena-dash small { font-size:.71rem; }
 .arena-item { grid-template-columns:auto auto; column-gap:5px; min-width:110px; background:#243963; border-color:var(--power-color,#9bb2da); }
 .arena-item:not(:disabled) { color:#17344d; background:var(--power-color,#9bb2da); }

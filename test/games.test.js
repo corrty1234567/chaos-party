@@ -7,7 +7,8 @@ import { rankRound,board,awards } from '../server/results.js';
 import { catalog } from '../public/catalog.js';
 import { guideFor } from '../public/guides.js';
 import { arenaGames } from '../server/games/arena.js';
-import { starArenaLayout,starRoundFor } from '../public/arena-rules.js';
+import { arenaCorePoints,arenaLayouts,starArenaLayout,starRoundFor } from '../public/arena-rules.js';
+import { ArenaPrediction,ArenaTimeline } from '../public/arena-sync.js';
 
 const start=1_000_000;
 function players(n) {
@@ -16,6 +17,65 @@ function players(n) {
 function context(game,n=4,difficulty='normal') {
   return {players:players(n),difficulty,start,end:start+game.seconds*1000};
 }
+
+test('本機預測在延遲期間先移動，再以伺服器序號確認而不重複衝刺',()=>{
+  const prediction=new ArenaPrediction();
+  const layout=arenaLayouts[starArenaLayout];
+  const sample=(time,x,seq,move=0,dash=0)=>({time,rapid:0,turbo:0,players:[
+    [x,300,0,0,4,dash?900:0,0,'',0,0,[seq,move,0,480,dash,0,0,0,0]]
+  ]});
+  let frame=sample(start,200,0);
+  prediction.accept(frame,frame.players[0],layout,1000,160);
+  assert.equal(prediction.input({x:100,y:0,dash:true},1010).seq,1);
+  const immediate=prediction.sample(1050);
+  assert.ok(immediate.x>226);
+  assert.ok(immediate.dashUntil>1050);
+
+  frame=sample(start+61,203,1,100,28);
+  prediction.accept(frame,frame.players[0],layout,1150,75);
+  assert.equal(prediction.inputs.length,0);
+  assert.ok(prediction.sample(1150).dashUntil<1150);
+  assert.equal(prediction.input({x:0,y:0,dash:false},1151).seq,2);
+});
+
+test('客戶端重播遠端快照的中間位置，跨過改向角度時沿最短方向轉動',()=>{
+  const timeline=new ArenaTimeline();
+  timeline.push({time:5000,players:[[200,300,310,0,4]],ball:null},1000);
+  timeline.push({time:5050,players:[[220,310,-310,0,4]],ball:null},1050);
+  const [x,y,angle]=timeline.sample(1100).players[0];
+  assert.equal(x,210);
+  assert.equal(y,305);
+  assert.ok(angle>310);
+});
+
+test('星核先預告、落地後只發給一人十星分，即使當時有雙倍事件',()=>{
+  const game=arenaGames['arena-stars'];
+  const ctx={...context(game,2),arenaLayout:starArenaLayout,starRound:starRoundFor(2,7),items:false};
+  ctx.players.forEach(p=>{p.online=true;});
+  const s=game.init(ctx);
+  const [a,b]=s.players;
+  Object.assign(a,{x:130,y:120});
+  Object.assign(b,{x:1150,y:680});
+  s.stars=[];
+  s.nextStar=Infinity;
+  game.tick(s,ctx,start+Math.ceil((ctx.end-start)*.73));
+  assert.equal(game.frame(s).core[3],false);
+  const core=s.core;
+  game.tick(s,ctx,core.at);
+  assert.equal(game.frame(s).core[3],true);
+  s.stars=s.stars.filter(star=>star.worth===arenaCorePoints);
+  assert.equal(s.stars.length,1);
+  Object.assign(a,{x:core.x,y:core.y});
+  Object.assign(b,{x:core.x+19,y:core.y});
+  s.active.add(a.id);
+  s.active.add(b.id);
+  s.doubleUntil=ctx.end;
+  game.tick(s,ctx,core.at+30);
+  assert.equal(a.points,10);
+  assert.equal(b.points,0);
+  assert.equal(game.frame(s).core,null);
+  assert.ok(s.effects.some(effect=>effect.kind==='core'));
+});
 
 test('搶星大賽的金圈先倒數再落下金星，撿星只按當前標示計分',()=>{
   const game=arenaGames['arena-stars'];

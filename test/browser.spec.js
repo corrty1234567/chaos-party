@@ -6,6 +6,7 @@ import { accessSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium,devices } from 'playwright-core';
 import { createPartyServer } from '../server/index.js';
+import { colors } from '../public/catalog.js';
 
 async function listen(server) {
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
@@ -304,6 +305,61 @@ test('搶星大賽同步鍵盤、手機點地與拖曳、衝刺及道具',async 
   if (process.env.QA_SCREENSHOT_DIR) {
     await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'star-drop.png'),animations:'disabled'});
   }
+  await isVisible(a.getByText('星核已落地 · +10！',{exact:true}),12000);
+  const core=aFrames.findLast(m=>m.type==='arena'&&m.frame.core?.[3]);
+  assert.ok(core);
+  await isVisible(b.getByText('星核已落地 · +10！',{exact:true}));
+  assert.ok(bFrames.some(m=>m.type==='arena'&&m.frame.core?.[2]===core.frame.core[2]));
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await a.screenshot({path:join(process.env.QA_SCREENSHOT_DIR,'star-core.png'),animations:'disabled'});
+  }
+});
+
+test('輸入被延後 350 毫秒時，競技場仍先畫出本機角色移動',async t=>{
+  const service=createPartyServer({scale:.48,tickRate:20});
+  const url=await listen(service.server);
+  t.after(()=>service.close());
+  const browser=await chromium.launch({headless:true,executablePath:browserPath??defaultBrowser});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1440,height:850}});
+  const color=colors[4];
+  await page.addInitScript(playerColor=>{
+    localStorage.setItem('chaos-profile',JSON.stringify({name:'測試跑者',avatar:'👾',color:playerColor}));
+    const originalSend=WebSocket.prototype.send;
+    WebSocket.prototype.send=function(data) {
+      if (typeof data==='string'&&JSON.parse(data).type==='input') {
+        setTimeout(()=>{if (this.readyState===WebSocket.OPEN) originalSend.call(this,data);},350);
+      } else originalSend.call(this,data);
+    };
+    const context=CanvasRenderingContext2D.prototype;
+    const arc=context.arc,fill=context.fill,begin=context.beginPath;
+    let body=null;
+    context.beginPath=function(...args) { body=null;return begin.apply(this,args); };
+    context.arc=function(x,y,r,...args) {
+      if (this.canvas.id==='arena-world'&&r===21) body={x,y};
+      return arc.call(this,x,y,r,...args);
+    };
+    context.fill=function(...args) {
+      if (body&&this.fillStyle===playerColor) window.arenaPosition={...body};
+      return fill.apply(this,args);
+    };
+  },color);
+  await page.goto(url);
+  await isVisible(page.getByText('即時伺服器已連線'));
+  await page.getByRole('button',{name:'和 AI 試玩',exact:true}).click();
+  await page.getByRole('button',{name:'進入競技場'}).click();
+  await isVisible(page.locator('.arena-live'));
+  const room=[...service.engine.rooms.values()][0];
+  const player=room.gameState.players.find(p=>!p.bot);
+  const x=player.x;
+  await page.waitForFunction(startX=>Math.abs(window.arenaPosition?.x-startX)<2,x);
+  const key=x<660?'ArrowRight':'ArrowLeft';
+  await page.keyboard.down(key);
+  await page.waitForFunction(startX=>Math.abs(window.arenaPosition?.x-startX)>10,x,{timeout:275});
+  assert.equal(player.x,x);
+  for (let i=0;i<26&&Math.abs(player.x-x)<=8;i++) await new Promise(resolve=>setTimeout(resolve,25));
+  assert.ok(Math.abs(player.x-x)>8);
+  await page.keyboard.up(key);
 });
 
 test('無效邀請清楚顯示原因，加入失敗可保留暱稱和頭像',async t=>{
