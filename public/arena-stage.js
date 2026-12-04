@@ -37,10 +37,11 @@ function crown(ctx,x,y) {
 }
 
 class ArenaControls {
-  constructor(send,canPlay,ownPosition) {
+  constructor(send,canPlay,ownPosition,autoItem) {
     this.send=send;
     this.canPlay=canPlay;
     this.ownPosition=ownPosition;
+    this.autoItem=autoItem;
     this.keys=new Set();
     this.axis={x:0,y:0};
     this.last='';
@@ -62,10 +63,12 @@ class ArenaControls {
     if (direction) {
       event.preventDefault();
       if (pressed&&!this.keys.has(direction)) {this.keys.add(direction);this.emit();}
-    } else if (pressed&&name==='e'&&!event.repeat) {
-      event.preventDefault();this.emit({item:true});
-    } else if (pressed&&(name===' '||name==='shift')&&!event.repeat && !event.target.closest?.('button')) {
-      event.preventDefault();this.emit({dash:true});
+    } else if (pressed&&name==='e'&&!this.autoItem()) {
+      event.preventDefault();
+      if (!event.repeat) this.emit({item:true});
+    } else if (pressed&&(name==='shift'||(name===' '&&!event.target.closest?.('button:focus-visible')))) {
+      event.preventDefault();
+      if (!event.repeat) this.emit({dash:true});
     }
   }
 
@@ -78,22 +81,19 @@ class ArenaControls {
   emit({dash=false,heartbeat=false,item=false}={}) {
     if (!this.canPlay()) return;
     const {x,y}=this.vector();
-    const signature=x+','+y;
-    if (!dash&&!item&&signature===this.last&&!heartbeat) return;
+    const autoItem=this.autoItem();
+    const signature=`${x},${y},${autoItem}`;
+    if (!dash&&!item&&signature===this.last&&!(heartbeat&&(x||y))) return;
     const now=performance.now();
     if (!dash&&!item&&(x||y)&&now-this.sentAt<42) return;
     this.last=signature;
     this.sentAt=now;
-    this.send({x,y,dash,item});
+    this.send({x,y,dash,item,autoItem});
   }
 
   frame(time) {
     if (this.pointerTarget) this.aimAtPointer();
-    const {x,y}=this.vector();
-    if (!(x||y)) return;
-    const elapsed=time-this.sentAt;
-    if (elapsed>120) this.emit({heartbeat:true});
-    else if (elapsed>42 && this.last!==x+','+y) this.emit();
+    this.emit({heartbeat:time-this.sentAt>120});
   }
 
   reset() {
@@ -101,18 +101,25 @@ class ArenaControls {
     this.axis={x:0,y:0};
     this.pointer=null;
     this.pointerTarget=null;
+    this.stickOrigin=null;
     this.paintStick();
     this.emit();
     this.last='';
   }
 
   paintStick() {
-    const knob=document.querySelector('.arena-stick>i');
-    if (knob) knob.style.transform=`translate(${this.axis.x*.31}px,${this.axis.y*.31}px)`;
+    const stick=document.querySelector('.arena-stick');
+    if (!stick) return;
+    stick.toggleAttribute('data-floating',Boolean(this.stickOrigin));
+    if (this.stickOrigin) {
+      stick.style.setProperty('--stick-x',this.stickOrigin.x+'px');
+      stick.style.setProperty('--stick-y',this.stickOrigin.y+'px');
+    }
+    stick.querySelector('i').style.transform=`translate(${this.axis.x*.30}px,${this.axis.y*.30}px)`;
   }
 
   pointerDown(event) {
-    if (!this.canPlay()) return;
+    if (!this.canPlay()||event.button!==0) return;
     const action=event.target.closest('[data-arena-dash],[data-arena-item]');
     if (action) {
       if (action.disabled) return;
@@ -120,13 +127,15 @@ class ArenaControls {
       this.emit(action.hasAttribute('data-arena-item')?{item:true}:{dash:true});
       return;
     }
-    const stick=event.target.closest('.arena-stick');
-    const field=event.pointerType==='mouse'&&event.button===0&&!event.target.closest('button,input,textarea,select,dialog,a,summary,.arena-ident,.arena-meters');
-    if (this.pointer!==null||(!stick&&!field)) return;
+    const hud=event.target.closest('[data-arena-playable]');
+    if (this.pointer!==null||!hud||event.target.closest('button,.arena-toolbar,.arena-meters,.arena-objective')) return;
     event.preventDefault();
     this.pointer=event.pointerId;
-    this.pointerTarget=field&&!stick?{x:event.clientX,y:event.clientY}:null;
-    (stick??event.target).setPointerCapture(event.pointerId);
+    const point={x:event.clientX,y:event.clientY};
+    const isTouch=event.pointerType!=='mouse';
+    this.pointerTarget=isTouch?null:point;
+    this.stickOrigin=isTouch?point:null;
+    hud.setPointerCapture(event.pointerId);
     this.pointerMove(event);
   }
 
@@ -135,13 +144,12 @@ class ArenaControls {
     if (this.pointerTarget) {
       this.pointerTarget={x:event.clientX,y:event.clientY};
       this.aimAtPointer();
+      this.emit();
       return;
     }
-    const box=document.querySelector('.arena-stick')?.getBoundingClientRect();
-    if (!box) return;
-    const x=event.clientX-box.left-box.width/2,y=event.clientY-box.top-box.height/2;
+    const x=event.clientX-this.stickOrigin.x,y=event.clientY-this.stickOrigin.y;
     const length=Math.hypot(x,y);
-    const scale=length<6?0:100/Math.max(36,length);
+    const scale=length<5?0:100/Math.max(30,length);
     this.axis={x:Math.round(x*scale),y:Math.round(y*scale)};
     this.paintStick();
     this.emit();
@@ -151,6 +159,7 @@ class ArenaControls {
     if (event.pointerId!==this.pointer) return;
     this.pointer=null;
     this.pointerTarget=null;
+    this.stickOrigin=null;
     this.axis={x:0,y:0};
     this.paintStick();
     this.emit();
@@ -163,15 +172,14 @@ class ArenaControls {
     const length=Math.hypot(x,y);
     const scale=length<13?0:100/Math.max(33,length);
     this.axis={x:Math.round(x*scale),y:Math.round(y*scale)};
-    this.emit();
   }
 }
 
 export class ArenaStage {
-  constructor(canvas,{send,canPlay}) {
+  constructor(canvas,{send,canPlay,autoItem}) {
     this.canvas=canvas;
     this.ctx=canvas.getContext('2d');
-    this.controls=new ArenaControls(send,()=>this.live&&this.self>=0&&canPlay(),()=>this.screenPosition);
+    this.controls=new ArenaControls(send,()=>this.live&&this.self>=0&&canPlay(),()=>this.screenPosition,autoItem);
     this.lastTime=0;
     this.positions=[];
     this.parties=[];
@@ -286,17 +294,20 @@ export class ArenaStage {
   }
 
   updateItem(box,id) {
-    const slot=box.querySelector('[data-arena-item]');
+    const slot=box.querySelector('[data-arena-item-slot]');
     if (!slot||slot.dataset.power===(id??'')) return;
     const power=arenaPowers[id];
+    const automatic=slot.hasAttribute('data-arena-item-auto');
     slot.dataset.power=id??'';
-    slot.disabled=!power;
+    if (!automatic) slot.disabled=!power;
     slot.style.setProperty('--power-color',power?.color??'#9bb2da');
-    slot.querySelector('[data-item-name]').textContent=power?.name??'撿道具';
+    slot.querySelector('[data-item-name]').textContent=power?.name??(automatic?'道具自動':'撿道具');
     slot.querySelector('[data-item-icon]').textContent=power?.icon??'◇';
-    slot.querySelector('[data-item-hint]').textContent=power?(matchMedia('(pointer:coarse)').matches?'點擊使用':'E 使用'):'空';
+    slot.querySelector('[data-item-hint]').textContent=automatic
+      ? (id==='blink'?'衝刺時觸發':power?'靠近對手觸發':'踩過就撿')
+      : (power?(matchMedia('(pointer:coarse)').matches?'點擊使用':'E 使用'):'空');
     slot.title=power?.hint??'踩上彩色道具即可撿起';
-    slot.setAttribute('aria-label',power?`使用${power.name}，${power.hint}`:'道具槽目前是空的');
+    if (!automatic) slot.setAttribute('aria-label',power?`使用${power.name}，${power.hint}`:'道具槽目前是空的');
   }
 
   updateCooldown(ms) {

@@ -172,8 +172,8 @@ test('遊戲圖鑑可進入指定遊戲的真人對 AI 單輪練習',async t=>{
   await isVisible(page.getByRole('heading',{name:'CHAOS PARTY'}));
 });
 
-test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移動',async t=>{
-  const service=createPartyServer({scale:.32,tickRate:20});
+test('共享競技場同步鍵盤、手機拖曳、衝刺及自動與手動道具',async t=>{
+  const service=createPartyServer({scale:.48,tickRate:20});
   const url=await listen(service.server);
   t.after(()=>service.close());
   const browser=await chromium.launch({headless:true,executablePath:browserPath??defaultBrowser});
@@ -224,6 +224,8 @@ test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移�
   assert.equal(await a.locator('.arena-live').evaluate(node=>node.getBoundingClientRect().height===innerHeight),true);
   const ownStart=aStart.arenaFrame.players[own];
   const theirStart=bStart.arenaFrame.players[peer];
+  const live=service.engine.rooms.get(code).gameState;
+  live.chaosEnabled=false;
   const hKey=ownStart[0]<660?'d':'a',vKey=ownStart[1]<410?'s':'w';
   await a.keyboard.down(hKey);
   await a.keyboard.down(vKey);
@@ -231,14 +233,21 @@ test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移�
   await new Promise(resolve=>setTimeout(resolve,470));
   await a.keyboard.up(hKey);
   await a.keyboard.up(vKey);
-  const stick=await b.locator('.arena-stick').boundingBox();
   const cdp=await mobile.newCDPSession(b);
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{
-    x:stick.x+stick.width/2+(theirStart[0]<660?22:-22),
-    y:stick.y+stick.height/2+(theirStart[1]<410?22:-22)
-  }]});
-  await new Promise(resolve=>setTimeout(resolve,490));
+  const viewport=b.viewportSize();
+  const origin={id:1,x:Math.round(viewport.width*.58),y:Math.round(viewport.height*.47)};
+  const thumb={id:origin.id,x:origin.x+(theirStart[0]<660?26:-26),y:origin.y+(theirStart[1]<410?26:-26)};
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[origin]});
+  await isVisible(b.locator('.arena-stick[data-floating]'));
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[thumb]});
+  await new Promise(resolve=>setTimeout(resolve,400));
+  const dash=await b.locator('[data-arena-dash]').boundingBox();
+  const tap={id:2,x:Math.round(dash.x+dash.width/2),y:Math.round(dash.y+dash.height/2)};
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[thumb,tap]});
+  await new Promise(resolve=>setTimeout(resolve,180));
   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  assert.equal(await b.locator('.arena-stick[data-floating]').count(),0);
+  assert.ok(aFrames.some(m=>m.type==='arena'&&(m.frame.players[peer][4]&1)!==0));
   const moved=(frames,index,initial)=>frames.some(m=>m.type==='arena'&&Math.hypot(m.frame.players[index][0]-initial[0],m.frame.players[index][1]-initial[1])>22);
   assert.equal(moved(bFrames,own,ownStart),true);
   assert.equal(moved(aFrames,peer,theirStart),true);
@@ -249,10 +258,6 @@ test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移�
   await new Promise(resolve=>setTimeout(resolve,510));
   await a.mouse.up();
   assert.equal(moved(bFrames.filter(m=>m.frame?.time>beforeMouse.time),own,pointerStart),true);
-  const live=service.engine.rooms.get(code).gameState;
-  live.chaosEnabled=false;
-  live.hazards=[];
-  live.storm=live.sweep=null;
   function putCrate(index,power) {
     const p=live.players[index];
     p.item='';
@@ -260,11 +265,15 @@ test('共享競技場覆蓋視窗，桌面和觸控玩家都能看到對方移�
     live.crates=[{id:++live.crateId,x:p.x,y:p.y,power,until:Date.now()+10000}];
   }
   putCrate(own,'shield');
-  const shield=a.getByRole('button',{name:/使用護盾/});
-  await isVisible(shield,3000);
-  await a.keyboard.press('e');
-  await isVisible(a.getByRole('button',{name:'道具槽目前是空的'}),3000);
+  await isVisible(a.getByText('道具自動',{exact:true}));
+  assert.equal(await a.locator('[data-arena-item]').count(),0);
+  await new Promise(resolve=>setTimeout(resolve,260));
   assert.ok(bFrames.some(m=>m.type==='arena'&&(m.frame.players[own][4]&8)!==0));
+  await b.getByRole('button',{name:'選單',exact:true}).tap();
+  await b.getByRole('button',{name:'遊戲設定',exact:true}).tap();
+  await b.getByRole('switch',{name:'競技場自動使用道具'}).uncheck();
+  await b.getByRole('button',{name:'關閉',exact:true}).tap();
+  await isVisible(b.getByRole('button',{name:'道具槽目前是空的'}),3000);
   putCrate(peer,'magnet');
   const magnet=b.getByRole('button',{name:/使用磁鐵/});
   await isVisible(magnet,3000);

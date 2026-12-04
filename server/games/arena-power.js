@@ -4,6 +4,7 @@ import { blocked,clip,distance,low,safePoint } from './arena-geometry.js';
 
 const order=Object.keys(arenaPowers);
 const {w,h,radius}=arenaWorld;
+const shockReach=156;
 
 export function arenaEffect(s,kind,point,r,now) {
   s.effects.push({kind,x:point.x,y:point.y,r,until:now+620,id:++s.effectId});
@@ -41,7 +42,7 @@ export function usePower(s,p,now,impact) {
     case 'shield': p.shieldUntil=now+5600; break;
     case 'magnet': p.magnetUntil=now+5200; break;
     case 'shock':
-      for (const target of s.players) if (target.online&&target!==p&&distance(target,p)<156) impact(s,target,p,now);
+      for (const target of s.players) if (target.online&&target!==p&&distance(target,p)<shockReach) impact(s,target,p,now);
       break;
     case 'blink':
       if (!blink(s,p)) return false;
@@ -54,15 +55,22 @@ export function usePower(s,p,now,impact) {
   }
   p.item='';
   p.itemUses++;
-  arenaEffect(s,power,p,power==='shock'?156:50,now);
+  arenaEffect(s,power,p,power==='shock'?shockReach:50,now);
   return true;
+}
+
+export function autoUsePower(s,p,now,impact) {
+  if (!p.autoItem||!p.item||p.item==='blink'||now<p.stunned) return;
+  const reach=p.item==='shock'?shockReach:p.item==='mine'?110:0;
+  if (reach&&!s.players.some(other=>other!==p&&other.online&&distance(p,other)<reach)) return;
+  usePower(s,p,now,impact);
 }
 
 export function collectPower(s,online,now) {
   if (!s.itemsEnabled) return;
   s.crates=s.crates.filter(crate=>{
     if (now>=crate.until) return false;
-    const owners=online.filter(p=>s.active.has(p.id)&&!p.item&&distance(p,crate)<(p.magnetUntil>now?94:radius+12));
+    const owners=online.filter(p=>s.active.has(p.id)&&!p.item&&distance(p,crate)<(p.magnetUntil>now?94:radius+22));
     if (!owners.length) return true;
     owners.sort((a,b)=>distance(a,crate)-distance(b,crate));
     owners[0].item=crate.power;

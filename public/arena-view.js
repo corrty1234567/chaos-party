@@ -2,13 +2,12 @@ import { arenaModes,arenaLayouts } from './arena-rules.js';
 import { btn,esc } from './layout.js';
 import { clock,phaseGate,itemsPanel,roundView,roster,chat } from './game-view.js';
 
-export function arenaGuide(mode,withItems=true) {
+export function arenaGuide(mode,withItems=true,autoItem=true) {
   return `<p class="arena-rule">${esc(mode.goal)}</p><p>${esc(mode.sub)}</p>
     <div class="arena-how">
-      <div><strong>移動</strong><span><kbd>WASD</kbd>、方向鍵或按住地圖 · 手機用左下搖桿</span></div>
-      <div><strong>衝刺</strong><span><kbd>空白鍵</kbd> · 手機按右下衝刺</span></div>
-      ${withItems?'<div><strong>道具</strong><span>踩到彩色道具就能撿起來，按 <kbd>E</kbd> 或點道具鍵施放</span></div>':''}
-      <div><strong>躲危險</strong><span>看到紅圈、紅線和場上警報就先找安全位置</span></div>
+      <div><strong>移動</strong><span>手機在地圖上拖曳 · 電腦按 <kbd>WASD</kbd>、方向鍵或用滑鼠按住地圖</span></div>
+      <div><strong>衝刺</strong><span>點右下「衝刺」或按 <kbd>空白鍵</kbd></span></div>
+      ${withItems?`<div><strong>道具</strong><span>${autoItem?'跑過彩色道具就會撿起，時機到了會自動使用':'跑過彩色道具就會撿起，點道具或按 <kbd>E</kbd> 使用'}</span></div>`:''}
     </div>`;
 }
 
@@ -61,20 +60,20 @@ function arenaLobby(room,self,showChat) {
   </section>`;
 }
 
-function hud(room,self) {
+function hud(room,self,autoItem) {
   const mode=arenaModes[room.game];
   const playing=Boolean(room.screen?.arena&&room.screen.arena.self>=0&&!self.spectator);
-  return `<section class="arena-live" data-arena-hud aria-label="共享競技場">
+  return `<section class="arena-live" data-arena-hud ${playing?'data-arena-playable':''} aria-label="共享競技場">
     ${toolbar(room,mode)}
     <div class="arena-meters"><div><small>${playing?'本輪分數':'觀戰中'}</small><strong data-arena-points>—</strong></div><div class="arena-time"><small>剩餘時間</small>${clock(room.deadline,'arena-play')}</div><div><small>目前領先</small><strong data-arena-lead>等你先得分</strong></div></div>
     <p class="arena-event" data-arena-event hidden></p>
     <div class="arena-bottom">
       <p class="arena-objective">${esc(mode.goal)}</p>
       ${playing?`<div class="arena-controls">
-        <div class="arena-stick" aria-label="移動搖桿"><i></i></div>
+        <div class="arena-stick" aria-hidden="true"><i></i><span>拖曳移動</span></div>
         <span class="arena-keyboard"><kbd>WASD</kbd> 或方向鍵移動</span>
         <div class="arena-action-buttons">
-          ${room.settings.items?'<button class="arena-dash arena-item" type="button" data-arena-item data-action="arena-item" aria-label="道具槽目前是空的" disabled><span data-item-icon aria-hidden="true">◇</span><strong data-item-name>撿道具</strong><small data-item-hint>E 施放</small></button>':''}
+          ${room.settings.items?itemSlot(autoItem):''}
           <button class="arena-dash" type="button" data-arena-dash data-arena-charge data-action="arena-dash"><strong>衝刺</strong><small>可用</small></button>
         </div>
       </div>`:''}
@@ -82,15 +81,22 @@ function hud(room,self) {
   </section>`;
 }
 
-export function arenaRoom(room,self,showChat) {
+function itemSlot(autoItem) {
+  const icon='<span data-item-icon aria-hidden="true">◇</span>';
+  return autoItem
+    ? `<div class="arena-item-status" data-arena-item-slot data-arena-item-auto>${icon}<strong data-item-name>道具自動</strong><small data-item-hint>踩過就撿</small></div>`
+    : `<button class="arena-dash arena-item" type="button" data-arena-item-slot data-arena-item data-action="arena-item" aria-label="道具槽目前是空的" disabled>${icon}<strong data-item-name>撿道具</strong><small data-item-hint>空</small></button>`;
+}
+
+export function arenaRoom(room,self,showChat,autoItem) {
   const mode=arenaModes[room.game];
-  if (room.phase==='play'&&mode) return hud(room,self);
+  if (room.phase==='play'&&mode) return hud(room,self,autoItem);
   if (room.phase==='lobby') return arenaLobby(room,self,showChat);
   let center;
   if (room.phase==='roll') center=`<section class="arena-panel arena-quick"><span class="arena-large-icon" aria-hidden="true">${mode.icon}</span><h2>${mode.name}</h2><p>${mode.sub}</p></section>`;
   else if (room.phase==='tutorial') center=`<section class="arena-panel arena-intro">
     <div class="arena-intro-title"><span class="arena-large-icon" aria-hidden="true">${mode.icon}</span><div><p class="arena-eyebrow">${arenaLayouts[room.arenaLayout].name} · ${room.round===room.settings.rounds?'決勝輪 · ':''}${room.multiplier}× 積分</p><h2>${mode.name}</h2></div>${clock(room.deadline,'tutorial')}</div>
-    ${arenaGuide(mode,room.settings.items)}
+    ${arenaGuide(mode,room.settings.items,autoItem)}
     ${phaseGate(room,'進入競技場','✓ 等其他玩家')}
   </section>`;
   else if (room.phase==='countdown') center=`<section class="arena-panel arena-quick"><h2>${mode.name}</h2>${clock(room.deadline,'countdown')}<p>${mode.sub}</p></section>`;

@@ -121,6 +121,6 @@ export function settingsForm(s) {
 
 export function personalSettings(prefs) {
   return `<div class="personal-settings"><label class="volume">音量 <output id="volume-value">${prefs.volume}%</output><input type="range" name="volume" min="0" max="100" value="${prefs.volume}"></label>
-  ${[['mute','靜音'],['music','背景音樂'],['sfx','遊戲音效'],['reduced','減少動畫'],['colorblind','色盲友善模式']].map(([key,title])=>`<label class="toggle-pref"><span>${title}</span><input type="checkbox" role="switch" name="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
+  ${[['mute','靜音'],['music','背景音樂'],['sfx','遊戲音效'],['reduced','減少動畫'],['colorblind','色盲友善模式'],['autoArenaItem','競技場自動使用道具']].map(([key,title])=>`<label class="toggle-pref"><span>${title}</span><input type="checkbox" role="switch" name="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
   <div class="inline-actions">${btn('切換全螢幕','fullscreen')}${btn('玩法說明','help')}</div></div>`;
 }

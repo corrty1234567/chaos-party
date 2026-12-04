@@ -39,6 +39,72 @@ test('競技場拒絕超範圍輸入，碰撞由伺服器扣分、掉星及限�
   assert.equal(a.nextDash,cooldown);
 });
 
+test('競技場記住最後移動方向，並在冷卻結束時補上稍早按下的衝刺',()=>{
+  const game=arenaGames['arena-stars'];
+  const ctx={...context(game,2),items:false,chaos:false};
+  ctx.players[0].online=true;
+  const s=game.init(ctx);
+  const [a]=s.players;
+  function input(now,x,y,dash) {
+    s.now=now;
+    game.input(s,a.id,{x,y,dash},ctx,now,0);
+  }
+  Object.assign(a,{x:475,y:410,angle:0,nextDash:start+320});
+  input(start,-100,0,true);
+  game.tick(s,ctx,start+320);
+  assert.equal(a.dashUntil,0);
+  a.nextDash=start+460;
+  input(start+365,0,-100,false);
+  input(start+375,0,0,true);
+  game.tick(s,ctx,start+420);
+  assert.equal(a.dashUntil,0);
+  game.tick(s,ctx,start+465);
+  assert.ok(a.dashUntil>start+465);
+  assert.equal(a.dashRequestedUntil,0);
+  assert.equal(a.angle,-Math.PI/2);
+});
+
+test('自動道具依情境觸發，關閉個人設定後仍可手動使用',()=>{
+  const game=arenaGames['arena-stars'];
+  const ctx={...context(game,2),chaos:false};
+  ctx.players.forEach(p=>{p.online=true;p.bot=false;});
+  const s=game.init(ctx);
+  const [a,b]=s.players;
+  Object.assign(a,{x:470,y:410,item:'shield'});
+  Object.assign(b,{x:780,y:410,item:'magnet'});
+  function input(now,player,values) {
+    s.now=now;
+    return game.input(s,player.id,{x:0,y:0,dash:false,...values},ctx,now,0);
+  }
+  assert.equal(input(start,a,{autoItem:'yes'}),false);
+  assert.equal(input(start,a,{autoItem:true}),true);
+  game.tick(s,ctx,start+30);
+  assert.ok(a.shieldUntil>start+30);
+  assert.equal(b.item,'magnet');
+
+  a.item='shock';
+  game.tick(s,ctx,start+60);
+  assert.equal(a.item,'shock');
+  b.x=575;
+  game.tick(s,ctx,start+90);
+  assert.equal(a.item,'');
+  assert.ok(b.stunned>start+90);
+
+  a.item='blink';
+  game.tick(s,ctx,start+120);
+  assert.equal(a.x,470);
+  input(start+140,a,{x:-100,dash:true});
+  assert.ok(a.x<300);
+  assert.equal(a.item,'');
+
+  a.item='magnet';
+  input(start+160,a,{autoItem:false});
+  game.tick(s,ctx,start+175);
+  assert.equal(a.item,'magnet');
+  input(start+190,a,{item:true});
+  assert.ok(a.magnetUntil>start+190);
+});
+
 test('五種競技場都會產生伺服器事件、記錄操作並正常結算',()=>{
   assert.equal(Object.keys(arenaGames).length,5);
   for (const game of Object.values(arenaGames)) {
@@ -49,8 +115,10 @@ test('五種競技場都會產生伺服器事件、記錄操作並正常結算',
     assert.equal(game.frame(s).players.length,16);
     assert.equal(s.done,true);
     assert.ok(s.alertCounter>3);
-    assert.equal(game.result(s).active.size,16);
-    assert.ok(Object.values(game.result(s).scores).some(points=>points>0));
+    const result=game.result(s);
+    assert.equal(result.active.size,16);
+    assert.equal(Object.keys(result.scores).length,16);
+    assert.ok(Object.values(result.scores).every(points=>Number.isFinite(points)&&points>=0));
     game.cleanup(s);
   }
 });

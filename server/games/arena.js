@@ -1,7 +1,7 @@
 import { arenaModes,arenaWorld,arenaLayouts,spawnPoints } from '../../public/arena-rules.js';
 import { int,pick,shuffle } from './common.js';
 import { blocked,clip,distance,low,packetPoint,safePoint } from './arena-geometry.js';
-import { arenaEffect,collectPower,supply,tripMines,usePower } from './arena-power.js';
+import { arenaEffect,autoUsePower,collectPower,supply,tripMines,usePower } from './arena-power.js';
 import { announce,applyHazards,tickArenaEvents } from './arena-events.js';
 import { ballTarget,bombTarget,makeBall,makeBomb,objectiveFrame,passBomb,updateBall,updateBomb } from './arena-objectives.js';
 
@@ -11,6 +11,7 @@ const walk=256;
 const dashSpeed=760;
 const dashTime=205;
 const dashCooldown=1110;
+const dashBuffer=200;
 
 function sprinkle(s,count,worth=1,near,spread) {
   const batch=[];
@@ -72,6 +73,14 @@ function startDash(s,p,now) {
   p.hit.clear();
   p.ballHit=false;
   if (p.dx || p.dy) p.angle=Math.atan2(p.dy,p.dx);
+  return true;
+}
+
+function tryPlayerDash(s,p,now) {
+  if (!startDash(s,p,now)) return false;
+  p.dashRequestedUntil=0;
+  s.active.add(p.id);
+  if (p.autoItem&&p.item==='blink') usePower(s,p,now,impact);
   return true;
 }
 
@@ -151,7 +160,7 @@ function awardsForTick(s,online,seconds,now) {
   const playing=online.filter(p=>s.active.has(p.id));
   if (s.kind==='arena-stars') {
     s.stars=s.stars.filter(star=>{
-      const candidates=playing.filter(p=>(star.barred!==p.id||now>=star.barUntil)&&distance(star,p)<(p.magnetUntil>now?104:radius+13));
+      const candidates=playing.filter(p=>(star.barred!==p.id||now>=star.barUntil)&&distance(star,p)<(p.magnetUntil>now?104:radius+23));
       if (!candidates.length) return true;
       const winner=candidates.reduce((closest,p)=>distance(star,p)<distance(star,closest)?p:closest);
       winner.streak=now<=winner.streakUntil?winner.streak+1:1;
@@ -211,8 +220,8 @@ function game(meta) {
         const [x,y]=seats[i];
         const position=blocked(layout,x,y)?safePoint({layout},{x,y},56):{x,y};
         return {id:p.id,name:p.name,bot:p.bot,online:p.online,...position,angle:Math.atan2(410-position.y,660-position.x),
-          dx:0,dy:0,intentUntil:0,pushX:0,pushY:0,dashUntil:0,nextDash:0,stunned:0,botAt:ctx.start,points:0,bumps:0,hit:new Set(),
-          item:'',itemUses:0,shieldUntil:0,magnetUntil:0,streak:0,streakUntil:0,ballHit:false};
+          dx:0,dy:0,intentUntil:0,pushX:0,pushY:0,dashUntil:0,nextDash:0,dashRequestedUntil:0,stunned:0,botAt:ctx.start,points:0,bumps:0,hit:new Set(),
+          item:'',itemUses:0,autoItem:false,shieldUntil:0,magnetUntil:0,streak:0,streakUntil:0,ballHit:false};
       });
       const s={players,kind:meta.id,difficulty:ctx.difficulty,start:ctx.start,end:ctx.end,lastTick:ctx.start,nextFrame:0,nextStar:0,nextEvent:ctx.start+2800,
         alertCounter:0,starCounter:0,stars:[],hazards:[],turbo:0,rapid:0,doubleUntil:0,eventDeck:[],eventHistory:[],lastEvent:null,
@@ -240,14 +249,20 @@ function game(meta) {
       const p=s.players.find(p=>p.id===id);
       if (stage!==0||!p?.online||!value||!Number.isInteger(value.x)||!Number.isInteger(value.y)||
           Math.abs(value.x)>100||Math.abs(value.y)>100||typeof value.dash!=='boolean'||
-          (value.item!==undefined&&typeof value.item!=='boolean')) return false;
+          (value.item!==undefined&&typeof value.item!=='boolean')||
+          (value.autoItem!==undefined&&typeof value.autoItem!=='boolean')) return false;
+      const now=s.now;
       const norm=Math.max(100,Math.hypot(value.x,value.y));
       p.dx=value.x/norm;
       p.dy=value.y/norm;
-      p.intentUntil=s.now+480;
-      if (p.dx||p.dy) s.active.add(id);
-      if (value.dash&&startDash(s,p,s.now)) s.active.add(id);
-      if (value.item&&usePower(s,p,s.now,impact)) s.active.add(id);
+      p.intentUntil=now+480;
+      if (value.autoItem!==undefined) p.autoItem=value.autoItem;
+      if (p.dx||p.dy) {
+        if (now>=p.dashUntil) p.angle=Math.atan2(p.dy,p.dx);
+        s.active.add(id);
+      }
+      if (value.dash&&!tryPlayerDash(s,p,now)) p.dashRequestedUntil=now+dashBuffer;
+      if (value.item&&usePower(s,p,now,impact)) s.active.add(id);
       return true;
     },
     tick(s,ctx,receivedAt) {
@@ -259,11 +274,13 @@ function game(meta) {
       const online=s.players.filter(p=>p.online);
       for (const p of online) {
         if (p.bot) aimBot(s,p,now);
+        else if (p.dashRequestedUntil&&p.dashRequestedUntil>=now&&now<s.end) tryPlayerDash(s,p,now);
         movePlayer(s,p,seconds,now);
       }
       collisions(s,online,now);
       awardsForTick(s,online,seconds,now);
       collectPower(s,online,now);
+      if (now<s.end) for (const p of online) autoUsePower(s,p,now,impact);
       updateBomb(s,online,now,impact,score);
       updateBall(s,online,seconds,now,score,announce);
       s.hazards=s.hazards.filter(p=>p.until>now);
@@ -287,7 +304,7 @@ function game(meta) {
       if (!p) return;
       p.online=false;
       p.dx=p.dy=0;
-      p.dashUntil=0;
+      p.dashUntil=p.dashRequestedUntil=0;
       removeCrown(s,p,s.lastTick);
     },
     reconnect(s,id) {

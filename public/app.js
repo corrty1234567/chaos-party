@@ -14,7 +14,7 @@ const toast=document.querySelector('#toast');
 const memory=new WeakMap();
 const notes=new Map();
 let profile=read(localStorage,'chaos-profile',{name:'',avatar:avatars[0],color:colors[0]});
-let prefs={volume:55,mute:false,music:true,sfx:true,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,colorblind:false,...read(localStorage,'chaos-prefs',{})};
+let prefs={volume:55,mute:false,music:true,sfx:true,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,colorblind:false,autoArenaItem:true,...read(localStorage,'chaos-prefs',{})};
 let history=read(localStorage,'chaos-history',[]);
 const inviteParam=new URL(location.href).searchParams.get('room');
 const inviteCode=/^\d{6}$/.test(inviteParam??'')?inviteParam:'';
@@ -54,6 +54,7 @@ let pingMarker=0;
 let joinPending=false;
 const arenaStage=new ArenaStage(document.querySelector('#arena-world'),{
   canPlay:()=>view==='room'&&connection==='open'&&!dialog.open,
+  autoItem:()=>prefs.autoArenaItem,
   send:value=>{
     if (socket?.readyState===WebSocket.OPEN && room?.phase==='play' && room.screen.arena) {
       socket.send(JSON.stringify({type:'input',round:room.round,stage:0,value}));
@@ -308,7 +309,7 @@ function render() {
   if (!me) return;
   if (arenaRoomActive) {
     const status=connection==='open'?'':'<p class="reconnect-banner arena-reconnect">連線中斷，正在重新加入競技場…</p>';
-    patch(main,status+arenaRoom(room,me,lobbyChatOpen));
+    patch(main,status+arenaRoom(room,me,lobbyChatOpen,prefs.autoArenaItem));
     arenaStage.updateHud();
     updateClocks();
     return;
@@ -382,7 +383,7 @@ function show(title,markup,wide=false) {
 function showGameGuide(id,live=false,answer) {
   const arena=arenaModes[id];
   if (arena) {
-    show(arena.name,`${arenaGuide(arena,room?.settings.items??true)}${live?'':btn('和 AI 試玩','practice','primary dialog-action',`data-id="${id}"`)}`,true);
+    show(arena.name,`${arenaGuide(arena,room?.settings.items??true,prefs.autoArenaItem)}${live?'':btn('和 AI 試玩','practice','primary dialog-action',`data-id="${id}"`)}`,true);
     modalGuide={id,live};
     return;
   }
@@ -392,7 +393,7 @@ function showGameGuide(id,live=false,answer) {
   if (answer!==undefined) dialog.querySelector(`[data-key="guide-${answer}"]`)?.focus({preventScroll:true});
 }
 function gameplayHelp() {
-  show('競技場玩法',`${arenaGuide(arenaModes['arena-stars'])}${btn('試玩搶星亂鬥','practice','primary dialog-action','data-id="arena-stars"')}`,true);
+  show('競技場玩法',`${arenaGuide(arenaModes['arena-stars'],true,prefs.autoArenaItem)}${btn('試玩搶星亂鬥','practice','primary dialog-action','data-id="arena-stars"')}`,true);
 }
 function applyPrefs() {
   document.documentElement.classList.toggle('reduced',prefs.reduced);
@@ -660,7 +661,11 @@ document.addEventListener('change',event=>{
   if (field.name==='nickname'&&['home','invite'].includes(view)&&!dialog.open) formProfile();
   if (field.name==='rounds') field.form.querySelector('.custom-rounds').hidden=field.value!=='custom';
   if (field.name==='mode'&&field.form?.dataset.form==='rules') field.form.querySelector('[data-classic-field]').hidden=field.value!=='classic';
-  if (field.closest('.personal-settings')&&field.type==='checkbox') { prefs[field.name]=field.checked; applyPrefs(); }
+  if (field.closest('.personal-settings')&&field.type==='checkbox') {
+    prefs[field.name]=field.checked;
+    applyPrefs();
+    if (field.name==='autoArenaItem'&&view==='room') render();
+  }
 });
 document.addEventListener('input',event=>{
   const field=event.target;
